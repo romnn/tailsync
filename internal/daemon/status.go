@@ -63,7 +63,11 @@ func (d *daemon) writeStatus(output io.Writer) error {
 	view, syncthing := d.view.Load(), d.engine.Load()
 	table := tabwriter.NewWriter(output, 0, 0, 2, ' ', 0)
 	if syncthing != nil {
-		fmt.Fprintf(table, "FOLDER\tSTATE\n%s\t%s\n\n", d.options.Folder, syncthing.FolderState())
+		fmt.Fprintf(table, "FOLDER\tDIRECTORY\tSTATE\n")
+		for _, folder := range d.options.Folders {
+			fmt.Fprintf(table, "%s\t%s\t%s\n", folder.Name, folder.Path, syncthing.FolderState(folder.Name))
+		}
+		fmt.Fprintln(table)
 	}
 	if view.problem != "" {
 		fmt.Fprintf(table, "Not looking for devices: %s\n", view.problem)
@@ -73,13 +77,17 @@ func (d *daemon) writeStatus(output io.Writer) error {
 	for _, peer := range syncthing.Peers() {
 		ids[peer.Owner] = peer.ID
 	}
-	fmt.Fprintf(table, "DEVICE\tADDRESS\tSTATE\n")
+	fmt.Fprintf(table, "DEVICE\tADDRESS\tFOLDER\tSTATE\n")
 	for _, peer := range view.network.Peers {
 		id, paired := ids[peer.Node]
+		if paired && syncthing.Connected(id) {
+			for _, folder := range d.options.Folders {
+				fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", peer.Name, peer.Addr, folder.Name, syncthing.PeerState(id, folder.Name))
+			}
+			continue
+		}
 		state := "connecting"
 		switch {
-		case paired && syncthing.Connected(id):
-			state = syncthing.PeerState(id)
 		case !supported(peer):
 			state = "not supported on " + peer.OS
 		case !peer.Online:
@@ -87,7 +95,7 @@ func (d *daemon) writeStatus(output io.Writer) error {
 		case !paired:
 			state = "tailsync not found"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\n", peer.Name, peer.Addr, state)
+		fmt.Fprintf(table, "%s\t%s\t-\t%s\n", peer.Name, peer.Addr, state)
 	}
 	return table.Flush()
 }

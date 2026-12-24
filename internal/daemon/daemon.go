@@ -30,8 +30,9 @@ const roundTimeout = 10 * time.Second
 type Options struct {
 	// StateDir holds the identity, the database, the lock and the status socket.
 	StateDir string
-	// Folder is the directory to keep in sync.
-	Folder string
+	// Folders are the directories to keep in sync.
+	// Their names are distinct.
+	Folders []engine.Folder
 	// TailscaleSocket is empty for the default Tailscale daemon.
 	TailscaleSocket string
 	// Interval is the time between two looks at the tailnet.
@@ -83,7 +84,7 @@ func Run(ctx context.Context, options Options) error {
 		}
 	}()
 
-	slog.Info("Started tailsync", "folder", options.Folder, "state", options.StateDir)
+	slog.Info("Started tailsync", "folders", options.Folders, "state", options.StateDir)
 	for {
 		if err := d.reconcile(ctx); err != nil {
 			return err
@@ -149,11 +150,11 @@ func (d *daemon) show(next view) {
 	}
 }
 
-// open opens the engine once, and says why the device must not share the folder with anyone in this network.
+// open opens the engine once, and says why the device must not share its folders with anyone in this network.
 //
 // The identity in the state directory is made out to one Tailscale node.
 // On another device it is a copy, which would act as the same device with a different history.
-// Under another Tailscale account it would hand the folder to that account's devices.
+// Under another Tailscale account it would hand the folders to that account's devices.
 func (d *daemon) open(network tailnet.Network) (problem string, err error) {
 	if network.Tagged {
 		return "this device has a Tailscale tag, so it belongs to no user", nil
@@ -164,7 +165,7 @@ func (d *daemon) open(network tailnet.Network) (problem string, err error) {
 		}
 		return "", nil
 	}
-	syncthing, err := engine.Open(d.options.StateDir, d.options.Folder, network.Node)
+	syncthing, err := engine.Open(d.options.StateDir, d.options.Folders, network.Node)
 	if errors.Is(err, engine.ErrOtherOwner) {
 		return err.Error(), nil
 	}

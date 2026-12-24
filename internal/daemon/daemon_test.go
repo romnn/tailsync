@@ -25,6 +25,7 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 
+	"github.com/romnn/tailsync/internal/engine"
 	"github.com/romnn/tailsync/internal/tailnet/tailnettest"
 )
 
@@ -132,8 +133,8 @@ type device struct {
 	output  *bytes.Buffer
 }
 
-// join adds a device to the tailnet and starts tailsync on it.
-func (n *fakeTailnet) join(t *testing.T, addr string) *device {
+// join adds a device to the tailnet and starts tailsync on it, with a folder for each name.
+func (n *fakeTailnet) join(t *testing.T, addr string, names ...string) *device {
 	t.Helper()
 	dir := tailnettest.SocketDir(t)
 
@@ -143,10 +144,12 @@ func (n *fakeTailnet) join(t *testing.T, addr string) *device {
 	tailnettest.Serve(t, socket, func() *ipnstate.Status { return n.status(parsed) })
 	d := &device{t: t, addr: parsed, options: Options{
 		StateDir:        filepath.Join(dir, "state"),
-		Folder:          filepath.Join(dir, "folder"),
 		TailscaleSocket: socket,
 		Interval:        200 * time.Millisecond,
 	}}
+	for _, name := range names {
+		d.options.Folders = append(d.options.Folders, engine.Folder{Name: name, Path: filepath.Join(dir, name)})
+	}
 	d.start()
 	return d
 }
@@ -184,17 +187,27 @@ func (d *device) signal(signal syscall.Signal) error {
 	return d.process.Wait()
 }
 
+// write creates or replaces a file in the device's first folder.
 func (d *device) write(name, content string) {
 	d.t.Helper()
-	if err := os.WriteFile(filepath.Join(d.options.Folder, name), []byte(content), 0o600); err != nil {
-		d.t.Fatal(err)
+	writeIn(d.t, d.options.Folders[0].Path, name, content)
+}
+
+func writeIn(t *testing.T, folder, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// files returns the content of every synced file by name.
+// files returns the content of every file in the device's first folder by name.
 func (d *device) files() map[string]string {
+	return filesIn(d.options.Folders[0].Path)
+}
+
+func filesIn(folder string) map[string]string {
 	files := make(map[string]string)
-	_ = filepath.WalkDir(d.options.Folder, func(path string, entry fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil //nolint:nilerr // Files come and go while the engine works.
 		}
@@ -218,11 +231,12 @@ func (d *device) status() string {
 	return output.String()
 }
 
-// stateOf returns what the status of d says about peer, or nothing if it does not list peer.
-func (d *device) stateOf(peer *device) string {
+// stateOf returns what the status of d says about a folder on peer, or nothing if it does not list that.
+// The folder is `-` while the devices are not connected.
+func (d *device) stateOf(peer *device, folder string) string {
 	for line := range strings.Lines(d.status()) {
-		if fields := strings.Fields(line); len(fields) > 2 && fields[1] == peer.addr.String() {
-			return strings.Join(fields[2:], " ")
+		if fields := strings.Fields(line); len(fields) > 3 && fields[1] == peer.addr.String() && fields[2] == folder {
+			return strings.Join(fields[3:], " ")
 		}
 	}
 	return ""
@@ -239,10 +253,11 @@ func eventually(t *testing.T, what string, condition func() bool) {
 	}
 }
 
+// inSync reports whether all devices have all their folders in common, and the same files in them.
 func inSync(devices ...*device) func() bool {
 	return func() bool {
 		for _, d := range devices {
-			if strings.Count(d.status(), "up to date") != len(devices) {
+			if strings.Count(d.status(), "up to date") != len(devices)*len(d.options.Folders) {
 				return false
 			}
 		}
@@ -253,7 +268,7 @@ func inSync(devices ...*device) func() bool {
 func TestDevicesSyncAndCatchUp(t *testing.T) {
 	t.Parallel()
 	network := newFakeTailnet()
-	laptop, desktop := network.join(t, "127.0.0.2"), network.join(t, "127.0.0.3")
+	laptop, desktop := network.join(t, "127.0.0.2", "tailsync"), network.join(t, "127.0.0.3", "tailsync")
 	eventually(t, "the devices pair", inSync(laptop, desktop))
 
 	// A file travels in either direction.
@@ -273,7 +288,7 @@ func TestDevicesSyncAndCatchUp(t *testing.T) {
 	laptop.write("notes.txt", "laptop version")
 	desktop.write("offline.txt", "from the desktop")
 	desktop.write("notes.txt", "desktop version, longer")
-	if err := os.Remove(filepath.Join(laptop.options.Folder, "shot.png")); err != nil {
+	if err := os.Remove(filepath.Join(laptop.options.Folders[0].Path, "shot.png")); err != nil {
 		t.Fatal(err)
 	}
 	desktop.start()
@@ -303,7 +318,8 @@ func TestDevicesSyncAndCatchUp(t *testing.T) {
 func TestDeviceThatLeavesTheUserGetsNothingNew(t *testing.T) {
 	t.Parallel()
 	network := newFakeTailnet()
-	laptop, desktop, server := network.join(t, "127.0.0.4"), network.join(t, "127.0.0.5"), network.join(t, "127.0.0.10")
+	laptop, desktop := network.join(t, "127.0.0.4", "tailsync"), network.join(t, "127.0.0.5", "tailsync")
+	server := network.join(t, "127.0.0.10", "tailsync")
 	eventually(t, "the devices pair", inSync(laptop, desktop, server))
 	laptop.write("before.txt", "shared")
 	eventually(t, "the file arrives", func() bool { return desktop.files()["before.txt"] == "shared" })
@@ -313,7 +329,7 @@ func TestDeviceThatLeavesTheUserGetsNothingNew(t *testing.T) {
 	network.disown(laptop.addr, desktop.addr)
 	network.disown(server.addr, desktop.addr)
 	eventually(t, "the desktop loses its connections", func() bool {
-		return desktop.stateOf(laptop) == "connecting" && desktop.stateOf(server) == "connecting"
+		return desktop.stateOf(laptop, "-") == "connecting" && desktop.stateOf(server, "-") == "connecting"
 	})
 	laptop.write("after.txt", "private")
 	eventually(t, "the server receives the new file", func() bool { return server.files()["after.txt"] == "private" })
@@ -326,7 +342,8 @@ func TestDeviceThatLeavesTheUserGetsNothingNew(t *testing.T) {
 func TestAnotherTailscaleAccountDoesNotGetTheFolder(t *testing.T) {
 	t.Parallel()
 	network := newFakeTailnet()
-	laptop, desktop, server := network.join(t, "127.0.0.8"), network.join(t, "127.0.0.9"), network.join(t, "127.0.0.11")
+	laptop, desktop := network.join(t, "127.0.0.8", "tailsync"), network.join(t, "127.0.0.9", "tailsync")
+	server := network.join(t, "127.0.0.11", "tailsync")
 	eventually(t, "the devices pair", inSync(laptop, desktop, server))
 
 	// Only the laptop learns that it is in another account.
@@ -336,7 +353,7 @@ func TestAnotherTailscaleAccountDoesNotGetTheFolder(t *testing.T) {
 		return strings.Contains(laptop.status(), "belongs to another Tailscale device or account")
 	})
 	eventually(t, "the others lose the laptop", func() bool {
-		return desktop.stateOf(laptop) == "connecting" && server.stateOf(laptop) == "connecting"
+		return desktop.stateOf(laptop, "-") == "connecting" && server.stateOf(laptop, "-") == "connecting"
 	})
 
 	// No device may receive the laptop's file, so a file between the other two shows that enough time passed.
@@ -366,7 +383,7 @@ func runWithoutTailscale(t *testing.T) Options {
 	dir := tailnettest.SocketDir(t)
 	options := Options{
 		StateDir:        filepath.Join(dir, "state"),
-		Folder:          filepath.Join(dir, "folder"),
+		Folders:         []engine.Folder{{Name: "tailsync", Path: filepath.Join(dir, "tailsync")}},
 		TailscaleSocket: filepath.Join(dir, "missing.sock"),
 		Interval:        50 * time.Millisecond,
 	}
@@ -422,7 +439,7 @@ func TestStateDirectoryBelongsToOneDaemon(t *testing.T) {
 func TestVanishedFolderDeletesNothingElsewhere(t *testing.T) {
 	t.Parallel()
 	network := newFakeTailnet()
-	laptop, desktop := network.join(t, "127.0.0.6"), network.join(t, "127.0.0.7")
+	laptop, desktop := network.join(t, "127.0.0.6", "tailsync", "notes"), network.join(t, "127.0.0.7", "tailsync", "notes")
 	eventually(t, "the devices pair", inSync(laptop, desktop))
 	laptop.write("shot.png", "pixels")
 	eventually(t, "the file arrives", func() bool { return desktop.files()["shot.png"] == "pixels" })
@@ -431,18 +448,53 @@ func TestVanishedFolderDeletesNothingElsewhere(t *testing.T) {
 	if err := desktop.signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(desktop.options.Folder, desktop.options.Folder+"-unmounted"); err != nil {
+	folder := desktop.options.Folders[0].Path
+	if err := os.Rename(folder, folder+"-unmounted"); err != nil {
 		t.Fatal(err)
 	}
 	desktop.start()
 
 	// The desktop reports the problem instead of an empty folder.
 	eventually(t, "the desktop stops the folder", func() bool { return strings.Contains(desktop.status(), "stopped: ") })
+	// The other folder keeps syncing, which also gives a deletion the time to arrive.
+	writeIn(t, laptop.options.Folders[1].Path, "todo.txt", "buy milk")
+	eventually(t, "the other folder syncs", func() bool {
+		return filesIn(desktop.options.Folders[1].Path)["todo.txt"] == "buy milk"
+	})
 	time.Sleep(2 * time.Second)
 	if want := map[string]string{"shot.png": "pixels"}; !maps.Equal(laptop.files(), want) {
 		t.Errorf("got %v, want %v", laptop.files(), want)
 	}
-	if _, err := os.Stat(desktop.options.Folder); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the folder came back: %v", err)
 	}
+}
+
+func TestEveryDeviceChoosesItsFolders(t *testing.T) {
+	t.Parallel()
+	network := newFakeTailnet()
+	laptop, desktop := network.join(t, "127.0.0.12", "tailsync", "notes"), network.join(t, "127.0.0.13", "notes", "tailsync")
+	server := network.join(t, "127.0.0.14", "tailsync")
+	eventually(t, "every device gets its folders", func() bool {
+		return laptop.stateOf(desktop, "tailsync") == "up to date" && laptop.stateOf(desktop, "notes") == "up to date" &&
+			laptop.stateOf(server, "tailsync") == "up to date" && laptop.stateOf(server, "notes") == "does not sync this folder"
+	})
+
+	// Each file reaches the folder of the same name, and no other one.
+	laptop.write("shot.png", "pixels")
+	writeIn(t, laptop.options.Folders[1].Path, "todo.txt", "buy milk")
+	shots, notes := map[string]string{"shot.png": "pixels"}, map[string]string{"todo.txt": "buy milk"}
+	eventually(t, "the files arrive", func() bool {
+		return maps.Equal(filesIn(desktop.options.Folders[1].Path), shots) &&
+			maps.Equal(filesIn(desktop.options.Folders[0].Path), notes) && maps.Equal(server.files(), shots)
+	})
+
+	// The server starts to sync the notes as well.
+	if err := server.signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	added := filepath.Join(filepath.Dir(server.options.StateDir), "added")
+	server.options.Folders = append(server.options.Folders, engine.Folder{Name: "notes", Path: added})
+	server.start()
+	eventually(t, "the server receives the notes", func() bool { return maps.Equal(filesIn(added), notes) })
 }

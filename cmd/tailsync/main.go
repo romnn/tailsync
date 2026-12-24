@@ -1,27 +1,42 @@
-// Command tailsync keeps one folder in sync across your Tailscale devices.
+// Command tailsync keeps folders in sync across your Tailscale devices.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/romnn/tailsync/internal/daemon"
+	"github.com/romnn/tailsync/internal/engine"
 )
 
-const usage = `Keeps one folder in sync across your Tailscale devices.
+const usage = `Keeps folders in sync across your Tailscale devices.
 
 Usage:
-  tailsync daemon [--folder DIR] [--state-dir DIR]   sync until stopped
-  tailsync status [--state-dir DIR]                  show the folder and the devices
-  tailsync version                                   print the version
+  tailsync daemon [--folder [NAME=]DIR]... [--state-dir DIR]   sync until stopped
+  tailsync status [--state-dir DIR]                            show the folders and the devices
+  tailsync version                                             print the version
+
+Without --folder, the daemon syncs ~/Tailsync.
+Devices sync the folders that have the same name.
 `
+
+// defaultFolder is the name of a folder that --folder gives none.
+// Devices recognize each other's folders by name, so it must never change.
+const defaultFolder = "tailsync"
+
+// Names are in lower case, so that no two devices use names that differ in nothing but case.
+var folderName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -44,11 +59,25 @@ func run(args []string) error {
 
 	switch args[0] {
 	case "daemon":
-		folder := flags.String("folder", filepath.Join(home, "Tailsync"), "directory to keep in sync")
+		var folders []engine.Folder
+		flags.Func("folder", "`[NAME=]DIR` to keep in sync, once for each folder (default ~/Tailsync)", func(value string) error {
+			folder, err := parseFolder(value, home)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(folders, func(other engine.Folder) bool { return other.Name == folder.Name }) {
+				return fmt.Errorf("another folder is named %s too", folder.Name)
+			}
+			folders = append(folders, folder)
+			return nil
+		})
 		if err := parse(flags, args[1:]); err != nil {
 			return err
 		}
-		return runDaemon(*stateDir, *folder)
+		if len(folders) == 0 {
+			folders = []engine.Folder{{Name: defaultFolder, Path: filepath.Join(home, "Tailsync")}}
+		}
+		return runDaemon(*stateDir, folders)
 	case "status":
 		if err := parse(flags, args[1:]); err != nil {
 			return err
@@ -75,12 +104,28 @@ func parse(flags *flag.FlagSet, args []string) error {
 	return nil
 }
 
-func runDaemon(stateDir, folder string) error {
-	stateDir, err := filepath.Abs(stateDir)
-	if err != nil {
-		return err
+// parseFolder reads the value of --folder, which is `NAME=DIR` or `DIR`.
+func parseFolder(value, home string) (engine.Folder, error) {
+	name, path, named := strings.Cut(value, "=")
+	if !named || strings.Contains(name, "/") {
+		name, path = defaultFolder, value
 	}
-	folder, err = filepath.Abs(folder)
+	if !folderName.MatchString(name) {
+		return engine.Folder{}, fmt.Errorf("the folder name %q must consist of lowercase letters, digits, - and _", name)
+	}
+	if path == "" {
+		return engine.Folder{}, errors.New("the directory is missing")
+	}
+	// zsh, systemd and launchd pass on the `~` in `NAME=~/DIR`.
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		path = filepath.Join(home, path[1:])
+	}
+	path, err := filepath.Abs(path)
+	return engine.Folder{Name: name, Path: path}, err
+}
+
+func runDaemon(stateDir string, folders []engine.Folder) error {
+	stateDir, err := filepath.Abs(stateDir)
 	if err != nil {
 		return err
 	}
@@ -88,7 +133,7 @@ func runDaemon(stateDir, folder string) error {
 	defer stop()
 	// A second signal ends the process at once.
 	context.AfterFunc(ctx, stop)
-	return daemon.Run(ctx, daemon.Options{StateDir: stateDir, Folder: folder, Interval: daemon.Interval})
+	return daemon.Run(ctx, daemon.Options{StateDir: stateDir, Folders: folders, Interval: daemon.Interval})
 }
 
 func defaultStateDir(home string) string {

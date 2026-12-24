@@ -1,4 +1,4 @@
-// Package engine runs Syncthing inside this process and keeps one folder in sync with given peers.
+// Package engine runs Syncthing inside this process and keeps folders in sync with given peers.
 package engine
 
 import (
@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -52,7 +54,7 @@ type Engine struct {
 	// Owner is the name that the identity is made out to.
 	Owner string
 
-	folder  string
+	folders []Folder
 	cfg     config.Wrapper
 	start   func() (*syncthing.App, error)
 	app     atomic.Pointer[syncthing.App]
@@ -69,19 +71,17 @@ type Engine struct {
 // The name is part of the certificate, so there is never an identity without an owner, and the
 // peers see the same name.
 // With any other owner, Open changes nothing and returns ErrOtherOwner.
-func Open(stateDir, folder, owner string) (*Engine, error) {
-	// Syncthing gets the directory itself, so a symbolic link cannot lead it to another one later.
-	folder, err := resolve(folder)
-	if err != nil {
-		return nil, fmt.Errorf("find the folder: %w", err)
-	}
-	stateDir, err = resolve(stateDir)
+//
+// The folders have distinct names.
+// Open refuses a state directory that had another folder, or one of these in another directory.
+func Open(stateDir string, folders []Folder, owner string) (*Engine, error) {
+	stateDir, err := resolve(stateDir)
 	if err != nil {
 		return nil, fmt.Errorf("find the state directory: %w", err)
 	}
-	// The folder's peers must never receive this device's private key.
-	if contains(stateDir, folder) || contains(folder, stateDir) {
-		return nil, fmt.Errorf("the state directory %s and the folder %s must not contain each other", stateDir, folder)
+	folders, err = separate(stateDir, folders)
+	if err != nil {
+		return nil, err
 	}
 
 	for _, dir := range []locations.BaseDirEnum{locations.ConfigBaseDir, locations.DataBaseDir} {
@@ -116,19 +116,23 @@ func Open(stateDir, folder, owner string) (*Engine, error) {
 		cancel()
 		return nil, err
 	}
-	// The database describes the files in one directory.
-	// Read against another one, it would take every missing file for a deletion.
-	if stored, ok := cfg.Folder(folderID); ok && stored.Path != folder {
-		cancel()
-		return nil, fmt.Errorf("the state directory %s belongs to the folder %s, not %s", stateDir, stored.Path, folder)
+	// The database describes the files in these directories, as this identity knows them.
+	// Read against another directory, it would take every missing file for a deletion.
+	// Without it, the same identity would pass off an old copy of a file as its newest version.
+	for _, stored := range cfg.FolderList() {
+		if !slices.Contains(folders, Folder{Name: stored.ID, Path: stored.Path}) {
+			cancel()
+			return nil, fmt.Errorf("the state directory %s belongs to the folder %s at %s, which is not among the given ones",
+				stateDir, stored.ID, stored.Path)
+		}
 	}
 	services.Add(cfg)
 
 	return &Engine{
-		ID:     protocol.NewDeviceID(certificate.Certificate[0]),
-		Owner:  owner,
-		folder: folder,
-		cfg:    cfg,
+		ID:      protocol.NewDeviceID(certificate.Certificate[0]),
+		Owner:   owner,
+		folders: folders,
+		cfg:     cfg,
 		start: func() (*syncthing.App, error) {
 			database, err := syncthing.OpenDatabase(locations.Get(locations.Database), deleteRetention)
 			if err != nil {
@@ -152,7 +156,7 @@ func Open(stateDir, folder, owner string) (*Engine, error) {
 // Apply makes the engine follow the policy and returns once it does.
 func (e *Engine) Apply(policy Policy) error {
 	waiter, err := e.cfg.Modify(func(cfg *config.Configuration) {
-		*cfg = policy.config(e.ID, e.folder, cfg)
+		*cfg = policy.config(e.ID, e.folders, cfg)
 	})
 	if err != nil {
 		return fmt.Errorf("configure Syncthing: %w", err)
@@ -172,8 +176,8 @@ func (e *Engine) Start() error {
 	if e.app.Load() != nil {
 		return nil
 	}
-	// The configuration names the folder, and Syncthing stores it only seconds after a change.
-	// Stored here, it names the folder before the database describes it, however soon the process dies.
+	// The configuration names the folders, and Syncthing stores it only seconds after a change.
+	// Stored here, it names a folder before the database describes it, however soon the process dies.
 	if err := e.cfg.Save(); err != nil {
 		return fmt.Errorf("store the configuration: %w", err)
 	}
@@ -212,17 +216,17 @@ func (e *Engine) Connected(peer DeviceID) bool {
 	return app != nil && app.Internals.IsConnectedTo(peer)
 }
 
-// FolderState describes this device's copy of the folder in a few words.
-func (e *Engine) FolderState() string {
+// FolderState describes this device's copy of a folder in a few words.
+func (e *Engine) FolderState(name string) string {
 	app := e.app.Load()
 	if app == nil {
 		return "not started"
 	}
-	state, _, err := app.Internals.FolderState(folderID)
+	state, _, err := app.Internals.FolderState(name)
 	if err != nil {
 		return "stopped: " + err.Error()
 	}
-	need, err := app.Internals.NeedSize(folderID, protocol.LocalDeviceID)
+	need, err := app.Internals.NeedSize(name, protocol.LocalDeviceID)
 	switch {
 	case err != nil:
 		return state + ": " + err.Error()
@@ -235,18 +239,20 @@ func (e *Engine) FolderState() string {
 	}
 }
 
-// PeerState describes the peer's copy of the folder in a few words.
-func (e *Engine) PeerState(peer DeviceID) string {
+// PeerState describes a connected peer's copy of a folder in a few words.
+func (e *Engine) PeerState(peer DeviceID, name string) string {
 	app := e.app.Load()
 	if app == nil {
 		return "not started"
 	}
-	completion, err := app.Internals.Completion(peer, folderID)
+	completion, err := app.Internals.Completion(peer, name)
 	switch {
 	case err != nil:
 		return err.Error()
+	case completion.RemoteState.String() == "notSharing":
+		return "does not sync this folder"
 	case completion.RemoteState.String() != "valid":
-		return "connected, not sharing the folder yet"
+		return "connecting"
 	case completion.NeedItems+completion.NeedDeletes > 0:
 		return fmt.Sprintf("receiving, %.0f%% done", completion.CompletionPct)
 	default:
@@ -254,28 +260,61 @@ func (e *Engine) PeerState(peer DeviceID) string {
 	}
 }
 
+// separate returns the folders with their directories resolved, which must not contain each other or
+// the state directory.
+//
+// A folder inside another one would be synced twice, and the state directory holds this device's private key.
+func separate(stateDir string, folders []Folder) ([]Folder, error) {
+	resolved := make([]Folder, 0, len(folders))
+	taken := []string{stateDir}
+	for _, folder := range folders {
+		// Syncthing gets the directory itself, so a symbolic link cannot lead it to another one later.
+		path, err := resolve(folder.Path)
+		if err != nil {
+			return nil, fmt.Errorf("find the folder %s: %w", folder.Name, err)
+		}
+		for _, other := range taken {
+			if contains(other, path) || contains(path, other) {
+				return nil, fmt.Errorf("the folder %s at %s and the directory %s must not contain each other", folder.Name, path, other)
+			}
+		}
+		taken = append(taken, path)
+		resolved = append(resolved, Folder{Name: folder.Name, Path: path})
+	}
+	return resolved, nil
+}
+
 // resolve follows the symbolic links in a path whose last elements may not exist yet.
+// A link can lead to a directory that is missing, such as one on a disk that is not mounted.
 func resolve(path string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return resolved, err
 	}
-	// A link that leads nowhere, such as one to a disk that is not mounted, is not a new directory.
-	if _, linkErr := os.Lstat(path); linkErr == nil {
+	parent, err := resolve(filepath.Dir(path))
+	if err != nil {
 		return "", err
 	}
-	parent, err := resolve(filepath.Dir(path))
-	return filepath.Join(parent, filepath.Base(path)), err
+	target, err := os.Readlink(path)
+	if err != nil {
+		return filepath.Join(parent, filepath.Base(path)), nil //nolint:nilerr // What is missing is no link.
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(parent, target)
+	}
+	return resolve(target)
 }
 
 // contains reports whether child is parent or inside it.
+//
 // It compares files instead of names, because macOS ignores upper and lower case in names.
+// A parent that does not exist yet has only its name, so names that differ in nothing but case count as equal.
 func contains(parent, child string) bool {
-	wanted, err := os.Stat(parent)
-	if err != nil {
-		return false
-	}
+	wanted, missing := os.Stat(parent)
 	for {
+		if missing != nil && strings.EqualFold(child, parent) {
+			return true
+		}
 		if info, err := os.Stat(child); err == nil && os.SameFile(info, wanted) {
 			return true
 		}

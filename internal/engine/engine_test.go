@@ -16,9 +16,17 @@ import (
 	"github.com/syncthing/syncthing/lib/syncthing"
 )
 
+// oneFolder is a list of only the folder at path.
+func oneFolder(path string) []Folder {
+	return []Folder{{Name: "tailsync", Path: path}}
+}
+
+// open opens an engine with two folders that are not in the order that Syncthing stores them in.
 func open(t *testing.T) *Engine {
 	t.Helper()
-	engine, err := Open(t.TempDir(), filepath.Join(t.TempDir(), "folder"), "laptop")
+	dir := t.TempDir()
+	folders := []Folder{{Name: "tailsync", Path: filepath.Join(dir, "tailsync")}, {Name: "notes", Path: filepath.Join(dir, "notes")}}
+	engine, err := Open(t.TempDir(), folders, "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,17 +51,19 @@ func TestPolicyIsStableAndReplacesPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Syncthing restarts the folder on every difference, so repeating a policy must make none.
+	// Syncthing restarts a folder on every difference, so repeating a policy must make none.
 	stored := engine.cfg.RawCopy()
-	repeated := policy.config(engine.ID, engine.folder, &stored)
+	repeated := policy.config(engine.ID, engine.folders, &stored)
 	if !reflect.DeepEqual(repeated, stored) {
 		t.Errorf("repeating the policy changed the configuration:\n%+v\n%+v", stored, repeated)
 	}
 
-	// Both peers share the folder and can be read back.
-	folder, _ := engine.cfg.Folder(folderID)
-	if !folder.SharedWith(desktop.ID) || !folder.SharedWith(server.ID) {
-		t.Errorf("the folder is shared with %v only", folder.Devices)
+	// Both peers share both folders and can be read back.
+	for _, folder := range engine.folders {
+		stored, _ := engine.cfg.Folder(folder.Name)
+		if stored.Path != folder.Path || !stored.SharedWith(desktop.ID) || !stored.SharedWith(server.ID) {
+			t.Errorf("the folder %s is stored as %+v", folder.Name, stored)
+		}
 	}
 	got := engine.Peers()
 	slices.SortFunc(got, func(a, b Peer) int { return a.Addr.Compare(b.Addr) })
@@ -61,13 +71,17 @@ func TestPolicyIsStableAndReplacesPeers(t *testing.T) {
 		t.Errorf("got peers %v, want %v", got, want)
 	}
 
-	// A peer that left loses the connection and the folder.
+	// A peer that left loses the connection and the folders.
 	if err := engine.Apply(Policy{Listen: self, Peers: []Peer{server}}); err != nil {
 		t.Fatal(err)
 	}
-	folder, _ = engine.cfg.Folder(folderID)
-	if _, ok := engine.cfg.Device(desktop.ID); ok || folder.SharedWith(desktop.ID) {
-		t.Error("the removed peer still has access")
+	if _, ok := engine.cfg.Device(desktop.ID); ok {
+		t.Error("the removed peer can still connect")
+	}
+	for _, folder := range engine.cfg.FolderList() {
+		if folder.SharedWith(desktop.ID) {
+			t.Errorf("the removed peer still has the folder %s", folder.ID)
+		}
 	}
 }
 
@@ -111,7 +125,7 @@ func TestStoredSettingsCannotWidenThePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	device, _ := engine.cfg.Device(desktop.ID)
-	folder, _ := engine.cfg.Folder(folderID)
+	folder := engine.cfg.FolderList()[0]
 	if device.Introducer || device.AutoAcceptFolders || engine.cfg.DefaultDevice().AutoAcceptFolders {
 		t.Errorf("the peer can still add devices or folders: %+v", device)
 	}
@@ -121,32 +135,42 @@ func TestStoredSettingsCannotWidenThePolicy(t *testing.T) {
 }
 
 // Read against another directory, the database would take every file that is missing there for a deletion.
-func TestStateDirectoryBelongsToOneFolder(t *testing.T) {
+// Without its history, a folder would come back with old files that this identity passes off as new ones.
+func TestStateDirectoryKeepsItsFolders(t *testing.T) {
 	state, dir := t.TempDir(), t.TempDir()
-	folder, link := filepath.Join(dir, "folder"), filepath.Join(dir, "link")
-	for _, path := range []string{folder, folder + "-other"} {
-		if err := os.Mkdir(path, 0o700); err != nil {
+	at := func(name, path string) Folder { return Folder{Name: name, Path: filepath.Join(dir, path)} }
+	for _, path := range []string{"a", "b"} {
+		if err := os.Mkdir(filepath.Join(dir, path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"link-to-a": "a", "link-to-b": "b", "link-to-new": "new"} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, test := range []struct {
-		// target is where the symbolic link leads.
-		target, folder string
-		opens          bool
+		folders []Folder
+		opens   bool
 	}{
-		{folder, folder, true},
-		{folder, folder + "-other", false},
-		{folder, link, true},
-		{folder + "-other", link, false},
-		{folder, folder, true},
+		{[]Folder{at("tailsync", "a")}, true},
+		{[]Folder{at("tailsync", "b")}, false},
+		{[]Folder{at("tailsync", "link-to-a")}, true},
+		{[]Folder{at("tailsync", "link-to-b")}, false},
+
+		// A folder can be added, but not left out, renamed or swapped with another one.
+		{[]Folder{at("tailsync", "a"), at("notes", "b")}, true},
+		{[]Folder{at("tailsync", "a")}, false},
+		{[]Folder{at("tailsync", "a"), at("archive", "b")}, false},
+		{[]Folder{at("tailsync", "b"), at("notes", "a")}, false},
+
+		// A folder that is missing, as on a disk that is not mounted, is still the same one.
+		{[]Folder{at("tailsync", "a"), at("notes", "b"), at("new", "new")}, true},
+		{[]Folder{at("tailsync", "a"), at("notes", "b"), at("new", "link-to-new")}, true},
 	} {
-		_ = os.Remove(link)
-		if err := os.Symlink(test.target, link); err != nil {
-			t.Fatal(err)
-		}
-		engine, err := Open(state, test.folder, "laptop")
+		engine, err := Open(state, test.folders, "laptop")
 		if (err == nil) != test.opens {
-			t.Fatalf("opening with %s, where the link leads to %s: %v", test.folder, test.target, err)
+			t.Fatalf("opening %+v: %v, want success: %v", test.folders, err, test.opens)
 		}
 		if err != nil {
 			continue
@@ -163,8 +187,8 @@ func TestStateDirectoryBelongsToOneFolder(t *testing.T) {
 // Opened under another name, the identity has to stay recognizable as someone else's.
 // A copy on another device, or another account on this one, must find the state unchanged when it goes back.
 func TestStateOfAnotherOwnerIsLeftAlone(t *testing.T) {
-	state, folder := t.TempDir(), filepath.Join(t.TempDir(), "folder")
-	engine, err := Open(state, folder, "laptop")
+	state, folders := t.TempDir(), oneFolder(filepath.Join(t.TempDir(), "folder"))
+	engine, err := Open(state, folders, "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +205,7 @@ func TestStateOfAnotherOwnerIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Open(state, folder, "server"); !errors.Is(err, ErrOtherOwner) {
+	if _, err := Open(state, folders, "server"); !errors.Is(err, ErrOtherOwner) {
 		t.Errorf("another owner opened the state directory: %v", err)
 	}
 	if after, err := os.ReadFile(configFile); err != nil || !bytes.Equal(before, after) {
@@ -192,7 +216,7 @@ func TestStateOfAnotherOwnerIsLeftAlone(t *testing.T) {
 	if err := os.Remove(configFile); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(state, folder, "server"); !errors.Is(err, ErrOtherOwner) {
+	if _, err := Open(state, folders, "server"); !errors.Is(err, ErrOtherOwner) {
 		t.Errorf("another owner replaced an identity without a configuration: %v", err)
 	}
 	if err := os.WriteFile(configFile, before, 0o600); err != nil {
@@ -204,7 +228,7 @@ func TestStateOfAnotherOwnerIsLeftAlone(t *testing.T) {
 	if err := os.Remove(keyFile); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(state, folder, "server"); err == nil {
+	if _, err := Open(state, folders, "server"); err == nil {
 		t.Error("the state directory got a new owner")
 	}
 	if _, err := os.Stat(keyFile); !errors.Is(err, fs.ErrNotExist) {
@@ -227,8 +251,49 @@ func TestFolderIsStoredBeforeTheDatabaseOpens(t *testing.T) {
 	if err := engine.Start(); !errors.Is(err, reached) {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(stored, []byte(engine.folder)) {
-		t.Errorf("the stored configuration does not name the folder:\n%s", stored)
+	for _, folder := range engine.folders {
+		if !bytes.Contains(stored, []byte(folder.Path)) {
+			t.Errorf("the stored configuration does not name the folder %s:\n%s", folder.Name, stored)
+		}
+	}
+}
+
+func TestFoldersMustNotContainEachOther(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "old", "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("old", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		first, second string
+		refused       bool
+	}{
+		{"old", "new", false},
+		{"new", "new-too", false},
+		{"old", "old", true},
+		{"old", "link", true},
+		{"old/inside", "old", true},
+		{"link/inside", "old", true},
+		// Directories that do not exist yet
+		{"new", "new", true},
+		{"new", "new/inside", true},
+		{"new/inside", "new", true},
+		{"new", "NEW", true},
+	} {
+		engine, err := Open(t.TempDir(), []Folder{
+			{Name: "first", Path: filepath.Join(dir, test.first)},
+			{Name: "second", Path: filepath.Join(dir, test.second)},
+		}, "laptop")
+		if (err != nil) != test.refused {
+			t.Errorf("opening %s and %s: %v, want refused: %v", test.first, test.second, err, test.refused)
+		}
+		if err == nil {
+			if err := engine.Close(); err != nil {
+				t.Error(err)
+			}
+		}
 	}
 }
 
@@ -243,8 +308,10 @@ func TestStateAndFolderMustNotContainEachOther(t *testing.T) {
 	if err := os.Symlink(dir, filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	// Nobody knows what this link leads to, so it is refused as well.
 	if err := os.Symlink("missing", filepath.Join(dir, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("link/state/missing", filepath.Join(dir, "dangling-in-state")); err != nil {
 		t.Fatal(err)
 	}
 	_, err = os.Stat(filepath.Join(dir, "STATE"))
@@ -261,11 +328,13 @@ func TestStateAndFolderMustNotContainEachOther(t *testing.T) {
 		{".", true},
 		{"link", true},
 		{"link/state/missing/folder", true},
-		{"dangling", true},
-		{"dangling/folder", true},
+		{"dangling", false},
+		{"dangling/folder", false},
+		{"dangling-in-state", true},
+		{"dangling-in-state/folder", true},
 		{"STATE/folder", ignoresCase},
 	} {
-		engine, err := Open(filepath.Join(dir, "state"), filepath.Join(dir, test.folder), "laptop")
+		engine, err := Open(filepath.Join(dir, "state"), oneFolder(filepath.Join(dir, test.folder)), "laptop")
 		if (err != nil) != test.refused {
 			t.Errorf("opening with the folder %s: %v, want refused: %v", test.folder, err, test.refused)
 		}

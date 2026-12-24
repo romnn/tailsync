@@ -1,6 +1,6 @@
 # 3. The engine package is the seam, and tailsync alone configures it
 
-**Status:** accepted · **Date:** 2026-12-24
+**Status:** accepted, the single folder superseded by [ADR 7](0007-folders-are-known-by-name.md) · **Date:** 2026-12-24
 
 ## Context
 
