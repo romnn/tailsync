@@ -135,12 +135,7 @@ type device struct {
 // join adds a device to the tailnet and starts tailsync on it.
 func (n *fakeTailnet) join(t *testing.T, addr string) *device {
 	t.Helper()
-	// The test's own temporary directory can be too long for a socket path on macOS.
-	dir, err := os.MkdirTemp("/tmp", "tailsync-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := tailnettest.SocketDir(t)
 
 	parsed := netip.MustParseAddr(addr)
 	n.add(parsed)
@@ -368,11 +363,7 @@ func TestAnotherTailscaleAccountDoesNotGetTheFolder(t *testing.T) {
 // runWithoutTailscale starts a daemon in this process, which never gets as far as opening an engine.
 func runWithoutTailscale(t *testing.T) Options {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "tailsync-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := tailnettest.SocketDir(t)
 	options := Options{
 		StateDir:        filepath.Join(dir, "state"),
 		Folder:          filepath.Join(dir, "folder"),

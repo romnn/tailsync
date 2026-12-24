@@ -39,7 +39,7 @@ func parse(t *testing.T, text string) *ipnstate.Status {
 }
 
 func TestNetworkHoldsOnlyTheUsersOwnDevices(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "ts.sock")
+	socket := filepath.Join(tailnettest.SocketDir(t), "ts.sock")
 	tailnettest.Serve(t, socket, func() *ipnstate.Status { return parse(t, statusJSON) })
 
 	network, err := NewClient(socket).Network(t.Context())
