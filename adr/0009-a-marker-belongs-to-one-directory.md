@@ -31,7 +31,7 @@ It is not used, because an upgrade of Syncthing may replace it, and that would s
 - Every device with v0.1.0 needs one reset after the update.
 - After a reset, the directory at the path gets another marker, and its files merge with the other devices' like those of a new device.
   Older markers stay in `.stfolder` and mean nothing.
-- A folder stops when its state directory has lost Syncthing's main database, or has another one.
+- A folder stops when its state directory has lost Syncthing's main database, or has the one of another directory.
 - A copy of the folder has the marker too.
   So a folder can move to a new disk at the same path, but the marker does not say that a copy is complete or current.
   Files that an unfinished or older copy lacks count as deleted, so tailsync has to be stopped until all files are there.
