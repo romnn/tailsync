@@ -42,6 +42,9 @@ Syncthing's sync port already presents the certificate whose hash is the device 
   Both are public by design, and Syncthing refuses devices it was not told about.
 - Syncthing checks the name in the certificate on every connection too, because a peer's node ID is stored as the name its certificate must carry.
 - Whoever controls a device that is logged in as the user gets the folder.
+  That is every account and service on it, whether or not the user runs tailsync there.
+  The tailnet address says which device answers on the sync port, but not which account on it does, and any account may use that port.
+  Only a pairing step could tell them apart, so the README says to tag a server that others use.
 - A removed device keeps the files it already has.
 - A state directory that was copied or restored to another device has to be deleted there once.
 - Under another Tailscale account, deleting the state directory shares the folder with that account's devices.

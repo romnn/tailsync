@@ -32,6 +32,9 @@ nothing to pair: devices that are logged in to your tailnet as you find each oth
 **Not for**
 
 - **Other people's devices, or tagged ones:** only your own devices take part.
+- **Servers with other accounts or public services:** every account and program on one of your devices
+  can read and change all your folders, even if you never installed `tailsync` there.
+  [Tag](https://tailscale.com/docs/features/tags) such a server, and it takes no part.
 - **Phones and Windows:** `tailsync` runs on macOS and Linux.
 - **Backups:** a file you delete is deleted everywhere.
 
