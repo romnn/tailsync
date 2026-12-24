@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Tag your servers that have other accounts or public services.** Every account and program on an
+  untagged device of yours can read and change all your folders, even without `tailsync` installed.
+
 ## v0.1.0
 
 - **One folder in sync across your own Tailscale devices, without pairing.** `tailsync daemon` syncs
