@@ -1,6 +1,6 @@
 # ~/.config/systemd/user/tailsync.service
 [Unit]
-Description=Keep one folder in sync across your Tailscale devices
+Description=Keep folders in sync across your Tailscale devices
 
 [Service]
 # systemd needs the absolute path that `command -v tailsync` prints.

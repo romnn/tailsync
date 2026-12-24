@@ -1,6 +1,6 @@
 <h1 align="center">tailsync</h1>
 
-<p align="center">One folder, the same on all your Tailscale devices.</p>
+<p align="center">The same folders on all your Tailscale devices.</p>
 
 <p align="center">
     <a href="#install">Install</a> · <a href="#example">Example</a> ·
@@ -33,7 +33,6 @@ nothing to pair: devices that are logged in to your tailnet as you find each oth
 
 - **Other people's devices, or tagged ones:** only your own devices take part.
 - **Phones and Windows:** `tailsync` runs on macOS and Linux.
-- **Several folders, or a different selection per device:** use Syncthing itself.
 - **Backups:** a file you delete is deleted everywhere.
 
 ## Install
@@ -67,13 +66,13 @@ access between your devices, allow TCP port 22100.
     ```
 
     ```text
-    FOLDER              STATE
-    /home/ada/Tailsync  up to date
+    FOLDER    DIRECTORY           STATE
+    tailsync  /home/ada/Tailsync  up to date
 
-    DEVICE  ADDRESS     STATE
-    laptop  100.64.0.1  up to date
-    server  100.64.0.3  offline
-    phone   100.64.0.4  not supported on iOS
+    DEVICE  ADDRESS     FOLDER    STATE
+    laptop  100.64.0.1  tailsync  up to date
+    server  100.64.0.3  -         offline
+    phone   100.64.0.4  -         not supported on iOS
     ```
 
 3. Put a file in the folder:
@@ -90,6 +89,19 @@ To have macOS save its screenshots there:
 defaults write com.apple.screencapture location ~/Tailsync
 killall SystemUIServer
 ```
+
+## Several folders
+
+Name each folder, and give the same name on every device that should have it:
+
+```bash
+tailsync daemon --folder ~/Tailsync --folder notes=~/Documents/notes
+```
+
+- **Each device chooses:** it syncs the folders you pass there, wherever they are, and no others.
+- **No name:** the folder is called `tailsync`, like the one you get without `--folder`.
+- **Adding a folder** to a device works at any time. Leaving one out or moving it takes a
+  [reset](#when-something-is-wrong) of that device.
 
 ## Run it as a service
 
@@ -124,9 +136,12 @@ systemctl --user enable --now tailsync
 loginctl enable-linger
 ```
 
+For [several folders](#several-folders), add the same `--folder` options after `daemon`: to `ExecStart`
+in the systemd unit, or as one `<string>` each in the launchd agent.
+
 ## Options
 
-- `--folder`: the directory to sync, `~/Tailsync` by default.
+- `--folder`: a directory to sync, as `DIR` or `NAME=DIR`. Without it, that is `~/Tailsync`.
 - `--state-dir`: the identity and the database of this device.
     - macOS: `~/Library/Application Support/tailsync`
     - Linux: `~/.local/state/tailsync`
@@ -148,12 +163,15 @@ by side.
       share the folder with the devices of the account you are logged in to.
     - You copied or restored the state directory from another device: reset this device.
     - You removed this device from your tailnet and added it again: reset this device.
-- **`belongs to the folder`:** the state directory was made for another folder. Start `tailsync` with
-  that folder, or move the folder as described below.
+- **`belongs to the folder`:** this device synced that folder, or had it in another directory. Start
+  `tailsync` with the folders it had, or change them as described below.
 - **You want to restore the folder from a backup:** stop `tailsync`, restore the files, and reset the
   device. Without the reset, files that the backup lacks are deleted everywhere.
-- **You want the folder somewhere else:** stop `tailsync`, move the folder, reset the device, and
-  start with the new `--folder`.
+- **You want a folder somewhere else:** stop `tailsync`, move the folder, reset the device, and start
+  with the new `--folder`.
+- **You no longer want a folder on this device:** stop `tailsync`, reset the device, and start with the
+  `--folder` options of the other folders, or not at all if it was the only one. Delete its files only
+  after that, or they are deleted everywhere.
 
 To reset a device, stop `tailsync`, delete its state directory and start it again. Your files stay,
 and the device pairs again by itself.

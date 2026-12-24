@@ -1,6 +1,6 @@
 # 6. Absence never deletes files
 
-**Status:** accepted · **Date:** 2026-12-24
+**Status:** accepted, the single folder superseded by [ADR 7](0007-folders-are-known-by-name.md) · **Date:** 2026-12-24
 
 ## Context
 
@@ -37,5 +37,5 @@ Several things can be absent: a device, a folder whose disk is not mounted, the 
 ## References
 
 - `deleteRetention`, `Open`, `Start` and `contains` in `internal/engine/engine.go`
-- `TestVanishedFolderDeletesNothingElsewhere`, `TestStateDirectoryBelongsToOneFolder`, `TestStateAndFolderMustNotContainEachOther`
+- `TestVanishedFolderDeletesNothingElsewhere`, `TestStateDirectoryKeepsItsFolders`, `TestStateAndFolderMustNotContainEachOther`
 - `TestFolderIsStoredBeforeTheDatabaseOpens`

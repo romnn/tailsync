@@ -41,7 +41,7 @@ changelog:
 homebrew_casks:
     - name: tailsync
       ids: [tailsync]
-      description: "Keeps one folder in sync across your Tailscale devices"
+      description: "Keeps folders in sync across your Tailscale devices"
       homepage: "https://github.com/romnn/tailsync"
       custom_block: |
           os macos: "darwin", linux: "linux"

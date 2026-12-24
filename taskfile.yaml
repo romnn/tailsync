@@ -44,7 +44,7 @@ tasks:
         desc: "macOS: add the loopback addresses the tests use as tailnet addresses, until a reboot"
         platforms: [darwin]
         cmds:
-            - for: ["2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
+            - for: ["2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"]
               cmd: sudo ifconfig lo0 alias 127.0.0.{{.ITEM}}
 
     lint:

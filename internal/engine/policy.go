@@ -12,9 +12,15 @@ import (
 // It leaves Syncthing's own port 22000 to a regular Syncthing on the same device.
 const Port = 22100
 
-const folderID = "tailsync"
+// Folder is a directory to sync with the folder of the same name on every peer.
+type Folder struct {
+	// Name is how the devices recognize the folder, since its directory can differ on each of them.
+	Name string
+	// Path is the directory on this device.
+	Path string
+}
 
-// Peer is a device this one shares the folder with.
+// Peer is a device this one shares its folders with.
 type Peer struct {
 	ID DeviceID
 	// Owner is the name that the peer's identity is made out to.
@@ -35,9 +41,9 @@ type Policy struct {
 // config returns the complete configuration for the policy.
 //
 // It starts from Syncthing's defaults, so nothing that is stored can widen the policy.
-// Syncthing restarts the folder on every difference to what it runs with, which is why the entries
+// Syncthing restarts a folder on every difference to what it runs with, which is why the entries
 // are in the order that Syncthing stores them in.
-func (p Policy) config(self DeviceID, folderPath string, stored *config.Configuration) config.Configuration {
+func (p Policy) config(self DeviceID, folders []Folder, stored *config.Configuration) config.Configuration {
 	cfg := config.New(self)
 
 	// Nothing but the sync port listens, and nothing outside the tailnet is contacted.
@@ -53,14 +59,7 @@ func (p Policy) config(self DeviceID, folderPath string, stored *config.Configur
 	// The default is random, and a new one every time would be a difference.
 	cfg.GUI.APIKey = stored.GUI.APIKey
 
-	folder := cfg.Defaults.Folder.Copy()
-	folder.ID = folderID
-	folder.Label = folderID
-	folder.Path = folderPath
-	folder.Type = config.FolderTypeSendReceive
-	folder.FSWatcherEnabled = true
-	folder.FSWatcherDelayS = 1
-	folder.Devices = []config.FolderDeviceConfiguration{{DeviceID: self}}
+	members := []config.FolderDeviceConfiguration{{DeviceID: self}}
 	for _, peer := range p.Peers {
 		device := cfg.Defaults.Device.Copy()
 		device.DeviceID = peer.ID
@@ -68,11 +67,24 @@ func (p Policy) config(self DeviceID, folderPath string, stored *config.Configur
 		device.Name = peer.Name
 		device.Addresses = []string{syncAddress(peer.Addr)}
 		cfg.Devices = append(cfg.Devices, device)
-		folder.Devices = append(folder.Devices, config.FolderDeviceConfiguration{DeviceID: peer.ID})
+		members = append(members, config.FolderDeviceConfiguration{DeviceID: peer.ID})
 	}
 	slices.SortFunc(cfg.Devices, func(a, b config.DeviceConfiguration) int { return a.DeviceID.Compare(b.DeviceID) })
-	slices.SortFunc(folder.Devices, func(a, b config.FolderDeviceConfiguration) int { return a.DeviceID.Compare(b.DeviceID) })
-	cfg.Folders = []config.FolderConfiguration{folder}
+	slices.SortFunc(members, func(a, b config.FolderDeviceConfiguration) int { return a.DeviceID.Compare(b.DeviceID) })
+
+	// Every folder is shared with every peer, and a peer ignores the ones it does not have.
+	for _, folder := range folders {
+		shared := cfg.Defaults.Folder.Copy()
+		shared.ID = folder.Name
+		shared.Label = folder.Name
+		shared.Path = folder.Path
+		shared.Type = config.FolderTypeSendReceive
+		shared.FSWatcherEnabled = true
+		shared.FSWatcherDelayS = 1
+		shared.Devices = slices.Clone(members)
+		cfg.Folders = append(cfg.Folders, shared)
+	}
+	slices.SortFunc(cfg.Folders, func(a, b config.FolderConfiguration) int { return strings.Compare(a.ID, b.ID) })
 	return cfg
 }
 
