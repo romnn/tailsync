@@ -31,7 +31,8 @@ Several things can be absent: a device, a folder whose disk is not mounted, the 
   A file that was deleted on one device, while another device was offline or behind, can then come back.
 - A directory that takes the folder's place at the same path, with the folder's marker in it, counts as the folder.
   When someone restores an older backup there, the files that it lacks count as deleted, as they do in Syncthing.
-  The README says to reset the device in that case.
+  The README says to copy single files into the folder instead.
+  A reset would not help, because the restored files would then be those of a new device, and lose against the newer deletions and changes of the others.
 - The database grows with every file that was ever deleted.
 
 ## References

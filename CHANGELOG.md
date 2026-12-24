@@ -10,6 +10,8 @@
   `up to date`. A device that is updated but not reset yet can stay at `receiving` until its turn.
 - **A folder stops when another directory is at its path, instead of deleting files on all devices.** That
   happened when a device was set up or reset while the folder's disk was not mounted.
+- **To get files back from a backup, copy them into the folder and do not reset the device.** The README
+  said to reset it, which kept the deletion or the bad version.
 
 ## v0.1.0
 
