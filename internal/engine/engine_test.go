@@ -144,8 +144,8 @@ func TestStateDirectoryKeepsItsFolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for link, target := range map[string]string{"link-to-a": "a", "link-to-b": "b", "link-to-new": "new"} {
-		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+	for _, path := range []string{"a", "b"} {
+		if err := os.Symlink(path, filepath.Join(dir, "link-to-"+path)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,10 +163,7 @@ func TestStateDirectoryKeepsItsFolders(t *testing.T) {
 		{[]Folder{at("tailsync", "a")}, false},
 		{[]Folder{at("tailsync", "a"), at("archive", "b")}, false},
 		{[]Folder{at("tailsync", "b"), at("notes", "a")}, false},
-
-		// A folder that is missing, as on a disk that is not mounted, is still the same one.
-		{[]Folder{at("tailsync", "a"), at("notes", "b"), at("new", "new")}, true},
-		{[]Folder{at("tailsync", "a"), at("notes", "b"), at("new", "link-to-new")}, true},
+		{[]Folder{at("tailsync", "a"), at("notes", "b")}, true},
 	} {
 		engine, err := Open(state, test.folders, "laptop")
 		if (err == nil) != test.opens {
@@ -308,10 +305,8 @@ func TestStateAndFolderMustNotContainEachOther(t *testing.T) {
 	if err := os.Symlink(dir, filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
+	// Nobody knows what this link leads to, so it is refused as well.
 	if err := os.Symlink("missing", filepath.Join(dir, "dangling")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("link/state/missing", filepath.Join(dir, "dangling-in-state")); err != nil {
 		t.Fatal(err)
 	}
 	_, err = os.Stat(filepath.Join(dir, "STATE"))
@@ -328,10 +323,8 @@ func TestStateAndFolderMustNotContainEachOther(t *testing.T) {
 		{".", true},
 		{"link", true},
 		{"link/state/missing/folder", true},
-		{"dangling", false},
-		{"dangling/folder", false},
-		{"dangling-in-state", true},
-		{"dangling-in-state/folder", true},
+		{"dangling", true},
+		{"dangling/folder", true},
 		{"STATE/folder", ignoresCase},
 	} {
 		engine, err := Open(filepath.Join(dir, "state"), oneFolder(filepath.Join(dir, test.folder)), "laptop")

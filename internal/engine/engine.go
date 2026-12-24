@@ -285,24 +285,17 @@ func separate(stateDir string, folders []Folder) ([]Folder, error) {
 }
 
 // resolve follows the symbolic links in a path whose last elements may not exist yet.
-// A link can lead to a directory that is missing, such as one on a disk that is not mounted.
 func resolve(path string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return resolved, err
 	}
-	parent, err := resolve(filepath.Dir(path))
-	if err != nil {
+	// A link that leads nowhere, such as one to a disk that is not mounted, is not a new directory.
+	if _, linkErr := os.Lstat(path); linkErr == nil {
 		return "", err
 	}
-	target, err := os.Readlink(path)
-	if err != nil {
-		return filepath.Join(parent, filepath.Base(path)), nil //nolint:nilerr // What is missing is no link.
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(parent, target)
-	}
-	return resolve(target)
+	parent, err := resolve(filepath.Dir(path))
+	return filepath.Join(parent, filepath.Base(path)), err
 }
 
 // contains reports whether child is parent or inside it.

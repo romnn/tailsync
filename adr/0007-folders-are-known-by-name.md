@@ -27,19 +27,20 @@ The database then holds what this device's identity did to every file in the fol
   A folder can be added at any time.
   tailsync refuses to start without a folder that the state directory has, or with that folder in another directory.
 - Dropping or moving a folder takes a new state directory.
-  Its new identity makes the device a new one, so files merge, and versions that differ become conflict copies.
+  Its new identity makes the device a new one, so its files merge with the others' by Syncthing's rules for a new device.
 - Folders must not contain each other, since the inner one would be synced twice.
 
 ## Consequences
 
 - Forgetting a `--folder` ends the process with an error and changes nothing.
 - Dropping one folder makes all folders on that device join again, with the costs that ADR 6 describes.
-- A folder with a missing directory stops alone, also behind a symbolic link.
+- A folder with a missing directory stops alone.
+  A symbolic link that leads nowhere ends the process, because its target cannot be told for certain.
   A damaged database stops all folders, because Syncthing opens the databases of all folders at once.
 - When a peer connects with a folder that this device does not have, Syncthing logs a warning about it.
 
 ## References
 
-- `parseFolder` in `cmd/tailsync/main.go`, `Open`, `separate` and `resolve` in `internal/engine/engine.go`, `Policy.config` in `internal/engine/policy.go`
+- `parseFolder` in `cmd/tailsync/main.go`, `Open` and `separate` in `internal/engine/engine.go`, `Policy.config` in `internal/engine/policy.go`
 - `TestParseFolder`, `TestStateDirectoryKeepsItsFolders`, `TestFoldersMustNotContainEachOther`
 - `TestEveryDeviceChoosesItsFolders`, `TestVanishedFolderDeletesNothingElsewhere`

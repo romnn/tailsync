@@ -169,8 +169,9 @@ by side.
   device. Without the reset, files that the backup lacks are deleted everywhere.
 - **You want a folder somewhere else:** stop `tailsync`, move the folder, reset the device, and start
   with the new `--folder`.
-- **You no longer want a folder on this device:** stop `tailsync`, reset the device, and start without
-  that `--folder`. Delete its files only after that, or they are deleted everywhere.
+- **You no longer want a folder on this device:** stop `tailsync`, reset the device, and start with the
+  `--folder` options of the other folders, or not at all if it was the only one. Delete its files only
+  after that, or they are deleted everywhere.
 
 To reset a device, stop `tailsync`, delete its state directory and start it again. Your files stay,
 and the device pairs again by itself.
