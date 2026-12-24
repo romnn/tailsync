@@ -132,7 +132,7 @@ func Open(stateDir string, folders []Folder, owner string) (*Engine, error) {
 		if _, known := cfg.Folder(folder.Name); known {
 			continue
 		}
-		if err := create(folder, cfg.DefaultFolder()); err != nil {
+		if err := create(folder); err != nil {
 			cancel()
 			return nil, fmt.Errorf("create the folder %s: %w", folder.Name, err)
 		}
@@ -165,13 +165,12 @@ func Open(stateDir string, folders []Folder, owner string) (*Engine, error) {
 }
 
 // create makes the folder's directory and Syncthing's marker in it, unless they exist.
-func create(folder Folder, defaults config.FolderConfiguration) error {
-	defaults.ID = folder.Name
-	defaults.Path = folder.Path
-	if err := defaults.CreateRoot(); err != nil {
+func create(folder Folder) error {
+	created := config.FolderConfiguration{ID: folder.Name, Path: folder.Path, MarkerName: config.DefaultMarkerName}
+	if err := created.CreateRoot(); err != nil {
 		return err
 	}
-	return defaults.CreateMarker()
+	return created.CreateMarker()
 }
 
 // Apply makes the engine follow the policy and returns once it does.
