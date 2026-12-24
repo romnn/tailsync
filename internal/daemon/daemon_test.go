@@ -495,6 +495,50 @@ func TestVanishedFolderDeletesNothingElsewhere(t *testing.T) {
 	}
 }
 
+// A reset while the disk of a folder is not mounted leaves two directories at the same path, and the disk hides one of them.
+func TestDirectoryFromBeforeAResetDeletesNothing(t *testing.T) {
+	t.Parallel()
+	network := newFakeTailnet()
+	laptop, desktop := network.join(t, "127.0.0.15", "tailsync"), network.join(t, "127.0.0.16", "tailsync")
+	eventually(t, "the devices pair", inSync(laptop, desktop))
+	laptop.write("first.txt", "on the disk")
+	eventually(t, "the file arrives", func() bool { return desktop.files()["first.txt"] == "on the disk" })
+	eventually(t, "both devices settle", inSync(laptop, desktop))
+
+	// Without the disk, the desktop is reset and gets everything again, in a new directory below the mount point.
+	folder := desktop.options.Folders[0].Path
+	if err := desktop.signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(folder, folder+"-unmounted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(desktop.options.StateDir); err != nil {
+		t.Fatal(err)
+	}
+	laptop.write("second.txt", "below the mount point")
+	desktop.start()
+	want := map[string]string{"first.txt": "on the disk", "second.txt": "below the mount point"}
+	eventually(t, "both files arrive", func() bool { return maps.Equal(desktop.files(), want) })
+	eventually(t, "both devices settle again", inSync(laptop, desktop))
+
+	// The disk is back, and its directory lacks the second file.
+	if err := desktop.signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(folder, folder+"-hidden"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(folder+"-unmounted", folder); err != nil {
+		t.Fatal(err)
+	}
+	desktop.start()
+	eventually(t, "the desktop stops the folder", func() bool { return strings.Contains(desktop.status(), "stopped: folder marker missing") })
+	if !maps.Equal(laptop.files(), want) {
+		t.Errorf("got %v, want %v", laptop.files(), want)
+	}
+}
+
 func TestEveryDeviceChoosesItsFolders(t *testing.T) {
 	t.Parallel()
 	network := newFakeTailnet()

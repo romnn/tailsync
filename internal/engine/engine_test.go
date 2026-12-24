@@ -187,6 +187,100 @@ func TestStateDirectoryKeepsItsFolders(t *testing.T) {
 	}
 }
 
+// Any other directory at a folder's path lacks files that the database describes, and each would count as deleted.
+func TestOnlyTheDirectoryOfAFolderIsAccepted(t *testing.T) {
+	dir, old, reset := t.TempDir(), t.TempDir(), t.TempDir()
+	path, away := filepath.Join(dir, "folder"), filepath.Join(dir, "away")
+	rename := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exchange := func(first, second string) {
+		t.Helper()
+		rename(first, first+"-moving")
+		rename(second, first)
+		rename(first+"-moving", second)
+	}
+	// check opens a state directory and compares what Syncthing thinks of the directory at the path.
+	check := func(state string, want error) {
+		t.Helper()
+		engine, err := Open(state, oneFolder(path), "laptop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Apply(Policy{Listen: netip.MustParseAddr("100.64.0.1")}); err != nil {
+			t.Fatal(err)
+		}
+		folder, _ := engine.cfg.Folder("tailsync")
+		if err := folder.CheckPath(); !errors.Is(err, want) {
+			t.Errorf("got %v, want %v", err, want)
+		}
+		if err := engine.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The first attempt fails at another folder, and the next one finds another directory at the path.
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken := append(oneFolder(path), Folder{Name: "notes", Path: filepath.Join(dir, "file")})
+	if _, err := Open(old, broken, "laptop"); err == nil {
+		t.Fatal("a file became a folder")
+	}
+	rename(path, away)
+	check(old, nil)
+	exchange(path, away)
+	check(old, config.ErrMarkerMissing)
+	exchange(path, away)
+	if err := os.RemoveAll(away); err != nil {
+		t.Fatal(err)
+	}
+
+	// The device is reset while the folder's disk is not mounted, which creates a second directory.
+	rename(path, away)
+	check(reset, nil)
+
+	// Each state directory accepts only its own directory, whichever is at the path.
+	check(old, config.ErrMarkerMissing)
+	exchange(path, away)
+	check(old, nil)
+	check(reset, config.ErrMarkerMissing)
+
+	// Without its database, a state directory accepts neither.
+	if err := os.RemoveAll(filepath.Join(old, "index-v2")); err != nil {
+		t.Fatal(err)
+	}
+	check(old, config.ErrMarkerMissing)
+	exchange(path, away)
+	check(old, config.ErrMarkerMissing)
+
+	// Without its configuration, a state directory still knows its own directory.
+	if err := os.Remove(filepath.Join(reset, "config.xml")); err != nil {
+		t.Fatal(err)
+	}
+	exchange(path, away)
+	check(reset, config.ErrMarkerMissing)
+	exchange(path, away)
+	check(reset, nil)
+
+	// v0.1.0 left a database without markers, which describes the folder even if the configuration is lost.
+	v010 := t.TempDir()
+	database, err := syncthing.OpenDatabase(filepath.Join(v010, "index-v2"), deleteRetention)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.GetIndexID("tailsync", protocol.LocalDeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check(v010, config.ErrMarkerMissing)
+}
+
 // Opened under another name, the identity has to stay recognizable as someone else's.
 // A copy on another device, or another account on this one, must find the state unchanged when it goes back.
 func TestStateOfAnotherOwnerIsLeftAlone(t *testing.T) {
@@ -240,13 +334,13 @@ func TestStateOfAnotherOwnerIsLeftAlone(t *testing.T) {
 }
 
 // Syncthing stores its configuration only seconds after a change, and the process can die before.
-func TestFolderIsStoredBeforeTheDatabaseOpens(t *testing.T) {
+func TestFolderIsStoredBeforeSyncthingStarts(t *testing.T) {
 	engine := open(t)
 	if err := engine.Apply(Policy{Listen: netip.MustParseAddr("100.64.0.1")}); err != nil {
 		t.Fatal(err)
 	}
 	var stored []byte
-	reached := errors.New("the database would open now")
+	reached := errors.New("Syncthing would start now")
 	engine.start = func() (*syncthing.App, error) {
 		stored, _ = os.ReadFile(engine.cfg.ConfigPath())
 		return nil, reached

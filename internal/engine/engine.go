@@ -3,7 +3,9 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -38,6 +40,9 @@ const (
 
 	// The lifetime that Syncthing gives its own certificates.
 	certificateLifetimeDays = 20 * 365
+
+	// The database keeps the marker of every folder under this key and the folder's name.
+	markerKey = "tailsync/marker/"
 )
 
 // ErrOtherOwner reports a state directory whose identity was made out to someone else.
@@ -126,16 +131,9 @@ func Open(stateDir string, folders []Folder, owner string) (*Engine, error) {
 				stateDir, stored.ID, stored.Path)
 		}
 	}
-	// Only a folder that the stored configuration does not name is new.
-	// Any other one that is missing now is somewhere else, such as on a disk that is not mounted.
-	for _, folder := range folders {
-		if _, known := cfg.Folder(folder.Name); known {
-			continue
-		}
-		if err := create(folder); err != nil {
-			cancel()
-			return nil, fmt.Errorf("create the folder %s: %w", folder.Name, err)
-		}
+	if err := mark(folders, cfg); err != nil {
+		cancel()
+		return nil, err
 	}
 	services.Add(cfg)
 
@@ -164,13 +162,56 @@ func Open(stateDir string, folders []Folder, owner string) (*Engine, error) {
 	}, nil
 }
 
-// create makes the folder's directory and Syncthing's marker in it, unless they exist.
+// mark gives every folder the marker that the database has for it, and creates the folders that are new.
+func mark(folders []Folder, cfg config.Wrapper) error {
+	database, err := syncthing.OpenDatabase(locations.Get(locations.Database), deleteRetention)
+	if err != nil {
+		return fmt.Errorf("open the database: %w", err)
+	}
+	defer database.Close()
+	described, err := database.ListFolders()
+	if err != nil {
+		return fmt.Errorf("list the folders in the database: %w", err)
+	}
+
+	for i := range folders {
+		folder := &folders[i]
+		marker, err := database.GetKV(markerKey + folder.Name)
+		if err == nil {
+			folder.marker = string(marker)
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("find the marker of the folder %s: %w", folder.Name, err)
+		}
+		folder.marker = filepath.Join(config.DefaultMarkerName, rand.Text())
+		// Only a folder that neither the configuration nor the database names is new.
+		// Any other one lost its marker with the database, or is from v0.1.0, which had no such markers.
+		// Nothing says that the directory at its path is still the right one, so the folder stays stopped.
+		if _, known := cfg.Folder(folder.Name); known || slices.Contains(described, folder.Name) {
+			continue
+		}
+		if err := create(*folder); err != nil {
+			return fmt.Errorf("create the folder %s: %w", folder.Name, err)
+		}
+	}
+	// The markers count once all folders exist, so an attempt that failed leaves nothing behind that a later one trusts.
+	for _, folder := range folders {
+		if err := database.PutKV(markerKey+folder.Name, []byte(folder.marker)); err != nil {
+			return fmt.Errorf("store the marker of the folder %s: %w", folder.Name, err)
+		}
+	}
+	return nil
+}
+
+// create makes the folder's directory, unless it exists, and the marker in it.
 func create(folder Folder) error {
-	created := config.FolderConfiguration{ID: folder.Name, Path: folder.Path, MarkerName: config.DefaultMarkerName}
-	if err := created.CreateRoot(); err != nil {
+	marker := filepath.Join(folder.Path, folder.marker)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o777); err != nil { //nolint:gosec // The user's umask decides, as for any new directory.
 		return err
 	}
-	return created.CreateMarker()
+	// Cleanup tools remove empty files.
+	return os.WriteFile(marker, []byte("Do not delete this file. tailsync stops the folder without it.\n"), 0o600)
 }
 
 // Apply makes the engine follow the policy and returns once it does.

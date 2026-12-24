@@ -1,6 +1,6 @@
 # 6. Absence never deletes files
 
-**Status:** accepted, the single folder superseded by [ADR 7](0007-folders-are-known-by-name.md), who creates a folder by [ADR 8](0008-tailsync-creates-a-folder-once.md) · **Date:** 2026-12-24
+**Status:** accepted, the single folder superseded by [ADR 7](0007-folders-are-known-by-name.md), who creates a folder by [ADR 8](0008-tailsync-creates-a-folder-once.md), its marker and when the database opens by [ADR 9](0009-a-marker-belongs-to-one-directory.md) · **Date:** 2026-12-24
 
 ## Context
 
@@ -25,11 +25,11 @@ Several things can be absent: a device, a folder whose disk is not mounted, the 
 ## Consequences
 
 - A user who deletes the whole folder has to act before it syncs again, and `tailsync status` says so.
-- Moving the folder means deleting the state directory once, since nothing but its path says which directory a database describes.
+- Moving the folder means deleting the state directory once, since the stored configuration names the directory of each folder.
   The files then meet their copies on the other devices again, and equal files are not sent twice.
 - Deleting the state directory also deletes the memory of deletions.
   A file that was deleted on one device, while another device was offline or behind, can then come back.
-- A directory that takes the folder's place at the same path, with a marker in it, counts as the folder.
+- A directory that takes the folder's place at the same path, with the folder's marker in it, counts as the folder.
   When someone restores an older backup there, the files that it lacks count as deleted, as they do in Syncthing.
   The README says to reset the device in that case.
 - The database grows with every file that was ever deleted.
@@ -38,4 +38,4 @@ Several things can be absent: a device, a folder whose disk is not mounted, the 
 
 - `deleteRetention`, `Open`, `Start` and `contains` in `internal/engine/engine.go`
 - `TestVanishedFolderDeletesNothingElsewhere`, `TestStateDirectoryKeepsItsFolders`, `TestStateAndFolderMustNotContainEachOther`
-- `TestFolderIsStoredBeforeTheDatabaseOpens`
+- `TestFolderIsStoredBeforeSyncthingStarts`

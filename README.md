@@ -156,10 +156,11 @@ by side.
 
 - **You edited a file on two devices at once:** one version keeps the name, and the other is next to
   it as `NAME.sync-conflict-….EXT`.
-- **`folder path missing` or `folder marker missing`:** the folder is gone, and `tailsync` stopped
-  instead of deleting its files everywhere.
+- **`folder path missing` or `folder marker missing`:** the directory that this device synced is not
+  there, and `tailsync` stopped instead of deleting its files everywhere.
     - Its disk is not mounted: mount it.
-    - You deleted the folder: reset the device to get it back.
+    - You deleted the folder, or want to sync the directory that is there now: reset the device.
+    - You updated from v0.1.0: reset the device while all its disks are mounted.
 - **`belongs to another Tailscale device or account`:** the state directory was made for another
   Tailscale device than this one is now, and `tailsync` shares nothing until that changes.
     - You switched Tailscale accounts: switch back, and `tailsync` continues by itself. A reset would
