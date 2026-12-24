@@ -126,6 +126,17 @@ func Open(stateDir string, folders []Folder, owner string) (*Engine, error) {
 				stateDir, stored.ID, stored.Path)
 		}
 	}
+	// Only a folder that the stored configuration does not name is new.
+	// Any other one that is missing now is somewhere else, such as on a disk that is not mounted.
+	for _, folder := range folders {
+		if _, known := cfg.Folder(folder.Name); known {
+			continue
+		}
+		if err := create(folder); err != nil {
+			cancel()
+			return nil, fmt.Errorf("create the folder %s: %w", folder.Name, err)
+		}
+	}
 	services.Add(cfg)
 
 	return &Engine{
@@ -151,6 +162,15 @@ func Open(stateDir string, folders []Folder, owner string) (*Engine, error) {
 		stopConfig:    cancel,
 		configStopped: configStopped,
 	}, nil
+}
+
+// create makes the folder's directory and Syncthing's marker in it, unless they exist.
+func create(folder Folder) error {
+	created := config.FolderConfiguration{ID: folder.Name, Path: folder.Path, MarkerName: config.DefaultMarkerName}
+	if err := created.CreateRoot(); err != nil {
+		return err
+	}
+	return created.CreateMarker()
 }
 
 // Apply makes the engine follow the policy and returns once it does.

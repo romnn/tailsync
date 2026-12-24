@@ -149,6 +149,9 @@ func TestStateDirectoryKeepsItsFolders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(filepath.Join(dir, "read-only"), 0o500); err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct {
 		folders []Folder
 		opens   bool
@@ -163,6 +166,9 @@ func TestStateDirectoryKeepsItsFolders(t *testing.T) {
 		{[]Folder{at("tailsync", "a")}, false},
 		{[]Folder{at("tailsync", "a"), at("archive", "b")}, false},
 		{[]Folder{at("tailsync", "b"), at("notes", "a")}, false},
+
+		// A folder that cannot be created is not added.
+		{[]Folder{at("tailsync", "a"), at("notes", "b"), at("new", "read-only/new")}, false},
 		{[]Folder{at("tailsync", "a"), at("notes", "b")}, true},
 	} {
 		engine, err := Open(state, test.folders, "laptop")
@@ -256,13 +262,6 @@ func TestFolderIsStoredBeforeTheDatabaseOpens(t *testing.T) {
 }
 
 func TestFoldersMustNotContainEachOther(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "old", "inside"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("old", filepath.Join(dir, "link")); err != nil {
-		t.Fatal(err)
-	}
 	for _, test := range []struct {
 		first, second string
 		refused       bool
@@ -279,6 +278,13 @@ func TestFoldersMustNotContainEachOther(t *testing.T) {
 		{"new/inside", "new", true},
 		{"new", "NEW", true},
 	} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "old", "inside"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("old", filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
 		engine, err := Open(t.TempDir(), []Folder{
 			{Name: "first", Path: filepath.Join(dir, test.first)},
 			{Name: "second", Path: filepath.Join(dir, test.second)},

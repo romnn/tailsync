@@ -1,6 +1,6 @@
 # 6. Absence never deletes files
 
-**Status:** accepted, the single folder superseded by [ADR 7](0007-folders-are-known-by-name.md) · **Date:** 2026-12-24
+**Status:** accepted, the single folder superseded by [ADR 7](0007-folders-are-known-by-name.md), who creates a folder by [ADR 8](0008-tailsync-creates-a-folder-once.md) · **Date:** 2026-12-24
 
 ## Context
 

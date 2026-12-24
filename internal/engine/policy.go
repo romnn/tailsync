@@ -12,6 +12,10 @@ import (
 // It leaves Syncthing's own port 22000 to a regular Syncthing on the same device.
 const Port = 22100
 
+// Syncthing creates a missing marker in every folder without indexed files, but only under its default name.
+// This is the same marker by another name, so a folder without it stays stopped.
+const markerName = "./" + config.DefaultMarkerName
+
 // Folder is a directory to sync with the folder of the same name on every peer.
 type Folder struct {
 	// Name is how the devices recognize the folder, since its directory can differ on each of them.
@@ -78,6 +82,7 @@ func (p Policy) config(self DeviceID, folders []Folder, stored *config.Configura
 		shared.ID = folder.Name
 		shared.Label = folder.Name
 		shared.Path = folder.Path
+		shared.MarkerName = markerName
 		shared.Type = config.FolderTypeSendReceive
 		shared.FSWatcherEnabled = true
 		shared.FSWatcherDelayS = 1

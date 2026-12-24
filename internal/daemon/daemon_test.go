@@ -439,7 +439,8 @@ func TestStateDirectoryBelongsToOneDaemon(t *testing.T) {
 func TestVanishedFolderDeletesNothingElsewhere(t *testing.T) {
 	t.Parallel()
 	network := newFakeTailnet()
-	laptop, desktop := network.join(t, "127.0.0.6", "tailsync", "notes"), network.join(t, "127.0.0.7", "tailsync", "notes")
+	names := []string{"tailsync", "notes", "empty"}
+	laptop, desktop := network.join(t, "127.0.0.6", names...), network.join(t, "127.0.0.7", names...)
 	eventually(t, "the devices pair", inSync(laptop, desktop))
 	laptop.write("shot.png", "pixels")
 	eventually(t, "the file arrives", func() bool { return desktop.files()["shot.png"] == "pixels" })
@@ -448,14 +449,17 @@ func TestVanishedFolderDeletesNothingElsewhere(t *testing.T) {
 	if err := desktop.signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	folder := desktop.options.Folders[0].Path
-	if err := os.Rename(folder, folder+"-unmounted"); err != nil {
-		t.Fatal(err)
+	folder, empty := desktop.options.Folders[0].Path, desktop.options.Folders[2].Path
+	for _, path := range []string{folder, empty} {
+		if err := os.Rename(path, path+"-unmounted"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	desktop.start()
 
-	// The desktop reports the problem instead of an empty folder.
-	eventually(t, "the desktop stops the folder", func() bool { return strings.Contains(desktop.status(), "stopped: ") })
+	// The desktop reports the problem instead of an empty folder, and also for a folder that never held a file.
+	eventually(t, "the desktop stops both folders", func() bool { return strings.Count(desktop.status(), "stopped: ") == 2 })
+	writeIn(t, laptop.options.Folders[2].Path, "first.txt", "hello")
 	// The other folder keeps syncing, which also gives a deletion the time to arrive.
 	writeIn(t, laptop.options.Folders[1].Path, "todo.txt", "buy milk")
 	eventually(t, "the other folder syncs", func() bool {
@@ -467,6 +471,27 @@ func TestVanishedFolderDeletesNothingElsewhere(t *testing.T) {
 	}
 	if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the folder came back: %v", err)
+	}
+
+	// Once the disk is back, the folders continue where they were.
+	if err := desktop.signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{folder, empty} {
+		// This fails if a file arrived in the place of the folder.
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Error(err)
+		}
+		if err := os.Rename(path+"-unmounted", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	desktop.start()
+	first := map[string]string{"first.txt": "hello"}
+	eventually(t, "the file arrives in the empty folder", func() bool { return maps.Equal(filesIn(empty), first) })
+	eventually(t, "both devices settle again", inSync(laptop, desktop))
+	if got := filesIn(laptop.options.Folders[2].Path); !maps.Equal(got, first) {
+		t.Errorf("got %v, want %v", got, first)
 	}
 }
 
