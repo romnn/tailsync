@@ -1,0 +1,12 @@
+# ~/.config/systemd/user/tailsync.service
+[Unit]
+Description=Keep one folder in sync across your Tailscale devices
+
+[Service]
+# systemd needs the absolute path that `command -v tailsync` prints.
+ExecStart=/home/linuxbrew/.linuxbrew/bin/tailsync daemon
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

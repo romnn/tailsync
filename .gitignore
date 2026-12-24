@@ -1,0 +1,6 @@
+.DS_Store
+/bin/
+/.task/
+.cooldown.lock
+goreleaser-dist/
+/third-party-licenses.txt

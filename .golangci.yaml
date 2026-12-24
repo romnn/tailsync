@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://golangci-lint.run/jsonschema/golangci.jsonschema.json
+version: "2"
+
+linters:
+    enable:
+        - bodyclose
+        - errorlint
+        - gocritic
+        - gosec
+        - misspell
+        - modernize
+        - nilerr
+        - nolintlint
+        - revive
+        - unconvert
+        - unparam
+    settings:
+        nolintlint:
+            require-explanation: true
+            require-specific: true
+    exclusions:
+        presets: [std-error-handling]
+        rules:
+            # Tests only read files and start servers of their own.
+            - path: (_test\.go|tailnettest/)
+              linters: [gosec]
+
+formatters:
+    enable: [goimports]
+    settings:
+        goimports:
+            local-prefixes: [github.com/romnn/tailsync]

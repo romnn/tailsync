@@ -1,0 +1,288 @@
+// Package engine runs Syncthing inside this process and keeps one folder in sync with given peers.
+package engine
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"time"
+
+	"github.com/syncthing/syncthing/lib/build"
+	"github.com/syncthing/syncthing/lib/config"
+	"github.com/syncthing/syncthing/lib/events"
+	"github.com/syncthing/syncthing/lib/locations"
+	"github.com/syncthing/syncthing/lib/protocol"
+	"github.com/syncthing/syncthing/lib/svcutil"
+	"github.com/syncthing/syncthing/lib/syncthing"
+	"github.com/syncthing/syncthing/lib/tlsutil"
+	"github.com/thejerf/suture/v4"
+)
+
+const (
+	// The release that go.mod pins by its commit.
+	syncthingVersion = "v2.2.0"
+
+	// Syncthing remembers deleted files forever.
+	// A device that returns after that memory expired would bring them back.
+	deleteRetention = 0
+
+	// The default of `syncthing serve`.
+	maintenanceInterval = 8 * time.Hour
+
+	// The lifetime that Syncthing gives its own certificates.
+	certificateLifetimeDays = 20 * 365
+)
+
+// ErrOtherOwner reports a state directory whose identity was made out to someone else.
+var ErrOtherOwner = errors.New("the state directory belongs to another Tailscale device or account")
+
+// DeviceID identifies a device to Syncthing by the hash of its certificate.
+type DeviceID = protocol.DeviceID
+
+// Engine is the Syncthing in this process.
+// Syncthing keeps its file locations in global variables, so a process has at most one.
+type Engine struct {
+	// ID identifies this device to its peers.
+	ID DeviceID
+	// Owner is the name that the identity is made out to.
+	Owner string
+
+	folder  string
+	cfg     config.Wrapper
+	start   func() (*syncthing.App, error)
+	app     atomic.Pointer[syncthing.App]
+	stopped chan error
+
+	stopConfig    context.CancelFunc
+	configStopped <-chan error
+}
+
+// Open loads the identity and configuration in stateDir, which exists and is used by this process alone.
+// It opens no connection; that begins with Start.
+//
+// A new state directory gets an identity that is made out to owner.
+// The name is part of the certificate, so there is never an identity without an owner, and the
+// peers see the same name.
+// With any other owner, Open changes nothing and returns ErrOtherOwner.
+func Open(stateDir, folder, owner string) (*Engine, error) {
+	// Syncthing gets the directory itself, so a symbolic link cannot lead it to another one later.
+	folder, err := resolve(folder)
+	if err != nil {
+		return nil, fmt.Errorf("find the folder: %w", err)
+	}
+	stateDir, err = resolve(stateDir)
+	if err != nil {
+		return nil, fmt.Errorf("find the state directory: %w", err)
+	}
+	// The folder's peers must never receive this device's private key.
+	if contains(stateDir, folder) || contains(folder, stateDir) {
+		return nil, fmt.Errorf("the state directory %s and the folder %s must not contain each other", stateDir, folder)
+	}
+
+	for _, dir := range []locations.BaseDirEnum{locations.ConfigBaseDir, locations.DataBaseDir} {
+		if err := locations.SetBaseDir(dir, stateDir); err != nil {
+			return nil, err
+		}
+	}
+	build.Version = syncthingVersion
+	build.LongVersion = build.LongVersionFor("syncthing")
+
+	certFile, keyFile := locations.Get(locations.CertFile), locations.Get(locations.KeyFile)
+	certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
+	// A state directory in use never gets a new identity, because that would change its owner.
+	if _, unused := os.Stat(locations.Get(locations.ConfigFile)); err != nil && errors.Is(unused, fs.ErrNotExist) {
+		certificate, err = tlsutil.NewCertificate(certFile, keyFile, owner, certificateLifetimeDays, false)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load the identity: %w", err)
+	}
+	if certificate.Leaf.Subject.CommonName != owner {
+		return nil, ErrOtherOwner
+	}
+
+	// Syncthing needs its event logger and configuration before it starts and until it has stopped.
+	ctx, cancel := context.WithCancel(context.Background())
+	services := suture.New("config", svcutil.SpecWithDebugLogger())
+	configStopped := services.ServeBackground(ctx)
+	eventLogger := events.NewLogger()
+	services.Add(eventLogger)
+	cfg, err := syncthing.LoadConfigAtStartup(locations.Get(locations.ConfigFile), certificate, eventLogger, false, true)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	// The database describes the files in one directory.
+	// Read against another one, it would take every missing file for a deletion.
+	if stored, ok := cfg.Folder(folderID); ok && stored.Path != folder {
+		cancel()
+		return nil, fmt.Errorf("the state directory %s belongs to the folder %s, not %s", stateDir, stored.Path, folder)
+	}
+	services.Add(cfg)
+
+	return &Engine{
+		ID:     protocol.NewDeviceID(certificate.Certificate[0]),
+		Owner:  owner,
+		folder: folder,
+		cfg:    cfg,
+		start: func() (*syncthing.App, error) {
+			database, err := syncthing.OpenDatabase(locations.Get(locations.Database), deleteRetention)
+			if err != nil {
+				return nil, fmt.Errorf("open the database: %w", err)
+			}
+			app, err := syncthing.New(cfg, database, eventLogger, certificate, syncthing.Options{
+				NoUpgrade:             true,
+				DBMaintenanceInterval: maintenanceInterval,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return app, app.Start()
+		},
+		stopped:       make(chan error, 1),
+		stopConfig:    cancel,
+		configStopped: configStopped,
+	}, nil
+}
+
+// Apply makes the engine follow the policy and returns once it does.
+func (e *Engine) Apply(policy Policy) error {
+	waiter, err := e.cfg.Modify(func(cfg *config.Configuration) {
+		*cfg = policy.config(e.ID, e.folder, cfg)
+	})
+	if err != nil {
+		return fmt.Errorf("configure Syncthing: %w", err)
+	}
+	waiter.Wait()
+	return nil
+}
+
+// Peers returns the peers of the last applied policy, which outlives a restart.
+func (e *Engine) Peers() []Peer {
+	return peers(e.cfg.RawCopy(), e.ID)
+}
+
+// Start begins to sync under the applied policy.
+// It does nothing if the engine is already running.
+func (e *Engine) Start() error {
+	if e.app.Load() != nil {
+		return nil
+	}
+	// The configuration names the folder, and Syncthing stores it only seconds after a change.
+	// Stored here, it names the folder before the database describes it, however soon the process dies.
+	if err := e.cfg.Save(); err != nil {
+		return fmt.Errorf("store the configuration: %w", err)
+	}
+	app, err := e.start()
+	if err != nil {
+		return fmt.Errorf("start Syncthing: %w", err)
+	}
+	e.app.Store(app)
+	go func() {
+		app.Wait()
+		e.stopped <- app.Error()
+	}()
+	return nil
+}
+
+// Stopped delivers one value when a started engine stops, with the reason if it failed.
+func (e *Engine) Stopped() <-chan error {
+	return e.stopped
+}
+
+// Close stops the engine and writes its database and configuration.
+func (e *Engine) Close() error {
+	if app := e.app.Load(); app != nil {
+		app.Stop(svcutil.ExitSuccess)
+	}
+	e.stopConfig()
+	if err := <-e.configStopped; !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
+}
+
+// Connected reports whether a sync connection to the peer is open.
+func (e *Engine) Connected(peer DeviceID) bool {
+	app := e.app.Load()
+	return app != nil && app.Internals.IsConnectedTo(peer)
+}
+
+// FolderState describes this device's copy of the folder in a few words.
+func (e *Engine) FolderState() string {
+	app := e.app.Load()
+	if app == nil {
+		return "not started"
+	}
+	state, _, err := app.Internals.FolderState(folderID)
+	if err != nil {
+		return "stopped: " + err.Error()
+	}
+	need, err := app.Internals.NeedSize(folderID, protocol.LocalDeviceID)
+	switch {
+	case err != nil:
+		return state + ": " + err.Error()
+	case need.TotalItems() > 0:
+		return fmt.Sprintf("%s, %d items to receive", state, need.TotalItems())
+	case state == "idle":
+		return "up to date"
+	default:
+		return state
+	}
+}
+
+// PeerState describes the peer's copy of the folder in a few words.
+func (e *Engine) PeerState(peer DeviceID) string {
+	app := e.app.Load()
+	if app == nil {
+		return "not started"
+	}
+	completion, err := app.Internals.Completion(peer, folderID)
+	switch {
+	case err != nil:
+		return err.Error()
+	case completion.RemoteState.String() != "valid":
+		return "connected, not sharing the folder yet"
+	case completion.NeedItems+completion.NeedDeletes > 0:
+		return fmt.Sprintf("receiving, %.0f%% done", completion.CompletionPct)
+	default:
+		return "up to date"
+	}
+}
+
+// resolve follows the symbolic links in a path whose last elements may not exist yet.
+func resolve(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return resolved, err
+	}
+	// A link that leads nowhere, such as one to a disk that is not mounted, is not a new directory.
+	if _, linkErr := os.Lstat(path); linkErr == nil {
+		return "", err
+	}
+	parent, err := resolve(filepath.Dir(path))
+	return filepath.Join(parent, filepath.Base(path)), err
+}
+
+// contains reports whether child is parent or inside it.
+// It compares files instead of names, because macOS ignores upper and lower case in names.
+func contains(parent, child string) bool {
+	wanted, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	for {
+		if info, err := os.Stat(child); err == nil && os.SameFile(info, wanted) {
+			return true
+		}
+		next := filepath.Dir(child)
+		if next == child {
+			return false
+		}
+		child = next
+	}
+}

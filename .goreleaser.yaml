@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+project_name: tailsync
+dist: goreleaser-dist
+
+before:
+    hooks:
+        - scripts/third-party-licenses.sh
+
+builds:
+    - &build
+      id: linux
+      main: ./cmd/tailsync
+      binary: tailsync
+      goos: [linux]
+      goarch: [amd64, arm64]
+      env: [CGO_ENABLED=0]
+      flags: ["-trimpath", "-tags=noassets"]
+      ldflags: ["-s -w"]
+    - <<: *build
+      id: macos
+      goos: [darwin]
+      # FSEvents needs cgo, and cgo needs Apple's SDK.
+      env: [CGO_ENABLED=1]
+
+archives:
+    - id: tailsync
+      ids: [linux, macos]
+      formats: ["tar.gz"]
+      name_template: "{{ .Binary }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+      files: [LICENSE, NOTICE.md, third-party-licenses.txt, contrib/*]
+
+checksum:
+    name_template: "checksums.txt"
+
+changelog:
+    use: github
+    filters:
+        exclude: ["^ci:", "^docs:", "^test:"]
+
+homebrew_casks:
+    - name: tailsync
+      ids: [tailsync]
+      description: "Keeps one folder in sync across your Tailscale devices"
+      homepage: "https://github.com/romnn/tailsync"
+      custom_block: |
+          os macos: "darwin", linux: "linux"
+
+          postflight_steps do
+            on_macos do
+              if_path_exists "/usr/bin/xattr" do
+                run "/usr/bin/xattr",
+                    args:         ["-dr", "com.apple.quarantine", "{{ `{{staged_path}}` }}/tailsync"],
+                    must_succeed: false
+              end
+            end
+          end
+      directory: Casks
+      commit_author:
+          name: romnn
+          email: contact@romnn.com
+      repository:
+          owner: romnn
+          name: homebrew-tap
+          branch: main
+          token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+          pull_request:
+              enabled: false
+
+release:
+    draft: false
