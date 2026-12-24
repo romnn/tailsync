@@ -256,13 +256,6 @@ func TestFolderIsStoredBeforeTheDatabaseOpens(t *testing.T) {
 }
 
 func TestFoldersMustNotContainEachOther(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "old", "inside"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("old", filepath.Join(dir, "link")); err != nil {
-		t.Fatal(err)
-	}
 	for _, test := range []struct {
 		first, second string
 		refused       bool
@@ -279,6 +272,13 @@ func TestFoldersMustNotContainEachOther(t *testing.T) {
 		{"new/inside", "new", true},
 		{"new", "NEW", true},
 	} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "old", "inside"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("old", filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
 		engine, err := Open(t.TempDir(), []Folder{
 			{Name: "first", Path: filepath.Join(dir, test.first)},
 			{Name: "second", Path: filepath.Join(dir, test.second)},
