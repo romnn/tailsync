@@ -158,7 +158,7 @@ by side.
   it as `NAME.sync-conflict-….EXT`.
 - **`folder path missing` or `folder marker missing`:** the directory that this device synced is not
   there, and `tailsync` stopped instead of deleting its files everywhere.
-    - Its disk is not mounted: mount it.
+    - Its disk is not mounted: mount it, and the folder continues by itself.
     - You deleted the folder, or want to sync the directory that is there now: reset the device.
     - You updated from v0.1.0: reset the device while all its disks are mounted.
 - **`belongs to another Tailscale device or account`:** the state directory was made for another
@@ -181,6 +181,8 @@ by side.
     - Do not replace the whole folder: files that the backup lacks would be deleted everywhere.
 - **You want a folder somewhere else:** stop `tailsync`, move the folder, reset the device, and start
   with the new `--folder`.
+- **You want to move a folder to another disk, but keep its path:** stop `tailsync` before you copy it,
+  and start it once all files are there. Files that are still missing would be deleted everywhere.
 - **You no longer want a folder on this device:** stop `tailsync`, reset the device, and start with the
   `--folder` options of the other folders, or not at all if it was the only one. Delete its files only
   after that, or they are deleted everywhere.
