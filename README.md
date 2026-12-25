@@ -169,8 +169,16 @@ by side.
     - You removed this device from your tailnet and added it again: reset this device.
 - **`belongs to the folder`:** this device synced that folder, or had it in another directory. Start
   `tailsync` with the folders it had, or change them as described below.
-- **You want to restore the folder from a backup:** stop `tailsync`, restore the files, and reset the
-  device. Without the reset, files that the backup lacks are deleted everywhere.
+- **You want files back from a backup:** restore them somewhere else. When `tailsync status` says
+  `up to date`, copy the ones you need into the folder, which brings them back on every device:
+
+    ```bash
+    cp ~/restored/report.txt ~/Tailsync/
+    ```
+
+    - Use plain `cp`: with their old modification times, deleted files can lose against the deletion.
+    - Do not reset the device: the other devices would keep the deletion or the bad version.
+    - Do not replace the whole folder: files that the backup lacks would be deleted everywhere.
 - **You want a folder somewhere else:** stop `tailsync`, move the folder, reset the device, and start
   with the new `--folder`.
 - **You no longer want a folder on this device:** stop `tailsync`, reset the device, and start with the
