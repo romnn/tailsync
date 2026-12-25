@@ -1,6 +1,6 @@
 # 8. tailsync creates a folder once, when it is new
 
-**Status:** accepted · **Date:** 2026-12-24 · **Supersedes:** who creates the folder and its marker in [ADR 6](0006-absence-never-deletes-files.md)
+**Status:** accepted, the marker superseded by [ADR 9](0009-a-marker-belongs-to-one-directory.md) · **Date:** 2026-12-24 · **Supersedes:** who creates the folder and its marker in [ADR 6](0006-absence-never-deletes-files.md)
 
 ## Context
 
@@ -29,5 +29,5 @@ Once the disk is back, its empty folder has a valid marker, and those files are 
 
 ## References
 
-- `Open` and `create` in `internal/engine/engine.go`, `markerName` in `internal/engine/policy.go`
+- `mark` and `create` in `internal/engine/engine.go`
 - `TestVanishedFolderDeletesNothingElsewhere`
