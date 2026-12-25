@@ -38,6 +38,9 @@ const (
 	// The default of `syncthing serve`.
 	maintenanceInterval = 8 * time.Hour
 
+	// The time between two looks for the missing directory of a folder.
+	retryInterval = 15 * time.Second
+
 	// The lifetime that Syncthing gives its own certificates.
 	certificateLifetimeDays = 20 * 365
 
@@ -247,11 +250,27 @@ func (e *Engine) Start() error {
 		return fmt.Errorf("start Syncthing: %w", err)
 	}
 	e.app.Store(app)
+	for _, folder := range e.cfg.FolderList() {
+		go retry(app.Internals, folder)
+	}
 	go func() {
 		app.Wait()
 		e.stopped <- app.Error()
 	}()
 	return nil
+}
+
+// retry makes a stopped folder continue soon after its directory is back, and runs until the process ends.
+// Syncthing itself looks for the directory only about once an hour, or when a peer changes a file.
+func retry(internals *syncthing.Internals, folder config.FolderConfiguration) {
+	for range time.Tick(retryInterval) {
+		_, _, err := internals.FolderState(folder.ID)
+		// A disk that hangs blocks this look at the directory.
+		// Inside Syncthing, the same look would keep the folder from stopping, which the next policy waits for.
+		if err != nil && folder.CheckPath() == nil {
+			_ = internals.ScanFolderSubdirs(folder.ID, nil)
+		}
+	}
 }
 
 // Stopped delivers one value when a started engine stops, with the reason if it failed.

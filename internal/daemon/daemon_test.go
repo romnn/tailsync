@@ -539,6 +539,42 @@ func TestDirectoryFromBeforeAResetDeletesNothing(t *testing.T) {
 	}
 }
 
+// A disk is often mounted only after the service has started.
+func TestStoppedFolderContinuesOnceItsDirectoryIsBack(t *testing.T) {
+	t.Parallel()
+	network := newFakeTailnet()
+	laptop, desktop := network.join(t, "127.0.0.17", "tailsync"), network.join(t, "127.0.0.18", "tailsync")
+	eventually(t, "the devices pair", inSync(laptop, desktop))
+	laptop.write("before.txt", "shared")
+	eventually(t, "the file arrives", func() bool { return desktop.files()["before.txt"] == "shared" })
+	eventually(t, "both devices settle", inSync(laptop, desktop))
+
+	folder := desktop.options.Folders[0].Path
+	if err := desktop.signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(folder, folder+"-unmounted"); err != nil {
+		t.Fatal(err)
+	}
+	desktop.start()
+	eventually(t, "the desktop stops the folder", func() bool { return strings.Contains(desktop.status(), "stopped: folder path missing") })
+	laptop.write("missed.txt", "from the laptop")
+	eventually(t, "the desktop learns of the new file", func() bool { return strings.HasPrefix(laptop.stateOf(desktop, "tailsync"), "receiving") })
+
+	// Syncthing receives a change after a second, and that attempt has to fail before the directory is back.
+	// From then on, nothing gives the desktop a reason to look for it again.
+	time.Sleep(3 * time.Second)
+	if err := os.Rename(folder+"-unmounted", folder); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"before.txt": "shared", "missed.txt": "from the laptop"}
+	eventually(t, "the missed file arrives", func() bool { return maps.Equal(desktop.files(), want) })
+
+	// The desktop also notices new files again.
+	desktop.write("after.txt", "from the desktop")
+	eventually(t, "the desktop's file arrives", func() bool { return laptop.files()["after.txt"] == "from the desktop" })
+}
+
 func TestEveryDeviceChoosesItsFolders(t *testing.T) {
 	t.Parallel()
 	network := newFakeTailnet()

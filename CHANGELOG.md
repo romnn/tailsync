@@ -12,6 +12,8 @@
   happened when a device was set up or reset while the folder's disk was not mounted.
 - **To get files back from a backup, copy them into the folder and do not reset the device.** The README
   said to reset it, which kept the deletion or the bad version.
+- **A stopped folder continues within seconds after its disk is mounted.** Before, that could take more
+  than an hour.
 
 ## v0.1.0
 
