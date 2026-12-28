@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.2.0
+
 - **Tag your servers that have other accounts or public services.** Every account and program on an
   untagged device of yours can read and change all your folders, even without `tailsync` installed.
 - **Breaking: reset every device once after the update.** Until then, its folders stay stopped, and
