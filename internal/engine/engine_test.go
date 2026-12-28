@@ -281,8 +281,6 @@ func TestOnlyTheDirectoryOfAFolderIsAccepted(t *testing.T) {
 	check(v010, config.ErrMarkerMissing)
 }
 
-// Opened under another name, the identity has to stay recognizable as someone else's.
-// A copy on another device, or another account on this one, must find the state unchanged when it goes back.
 func TestIgnorePatternsOfTheUserAreKept(t *testing.T) {
 	folder := t.TempDir()
 	path, own := filepath.Join(folder, ".stignore"), "drafts\n"
@@ -301,6 +299,8 @@ func TestIgnorePatternsOfTheUserAreKept(t *testing.T) {
 	}
 }
 
+// Opened under another name, the identity has to stay recognizable as someone else's.
+// A copy on another device, or another account on this one, must find the state unchanged when it goes back.
 func TestStateOfAnotherOwnerIsLeftAlone(t *testing.T) {
 	state, folders := t.TempDir(), oneFolder(filepath.Join(t.TempDir(), "folder"))
 	engine, err := Open(state, folders, "laptop")

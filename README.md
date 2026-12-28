@@ -150,8 +150,8 @@ in the systemd unit, or as one `<string>` each in the launchd agent.
     - Linux: `~/.local/state/tailsync`
 
 The `.stignore` file in each folder lists
-[what is not synced](https://docs.syncthing.net/users/ignoring.html), at first only Finder's
-`.DS_Store`. Every device has its own.
+[what is not synced](https://docs.syncthing.net/users/ignoring.html), and every device has its own.
+`tailsync` creates it with Finder's `.DS_Store` in it, unless there is one already.
 
 Never give `tailsync` a folder that a regular Syncthing syncs as well. Apart from that, both run side
 by side.
