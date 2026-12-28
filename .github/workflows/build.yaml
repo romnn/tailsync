@@ -20,6 +20,11 @@ jobs:
         # The macOS binaries need Apple's SDK, and the Linux ones build anywhere.
         runs-on: macos-latest
         timeout-minutes: 45
+        # GitHub runs only five macOS jobs at once for a whole account, so a newer push to `main`
+        # cancels that of the commit before it. A run that is started again cancels none.
+        concurrency:
+            group: goreleaser-${{ github.run_attempt == 1 && github.ref || github.run_id }}
+            cancel-in-progress: true
         steps:
             - uses: actions/checkout@v7
               with:
