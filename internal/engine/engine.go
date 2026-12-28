@@ -46,6 +46,10 @@ const (
 
 	// The database keeps the marker of every folder under this key and the folder's name.
 	markerKey = "tailsync/marker/"
+
+	// Finder writes a `.DS_Store` with the window's layout into every directory that it shows.
+	// `(?d)` lets Syncthing delete a directory that still has one.
+	ignorePatterns = "(?d).DS_Store\n"
 )
 
 // ErrOtherOwner reports a state directory whose identity was made out to someone else.
@@ -208,9 +212,18 @@ func mark(folders []Folder, cfg config.Wrapper) error {
 }
 
 // create makes the folder's directory, unless it exists, and the marker in it.
+// It also lists what Syncthing leaves out, unless the user already did.
 func create(folder Folder) error {
 	marker := filepath.Join(folder.Path, folder.marker)
 	if err := os.MkdirAll(filepath.Dir(marker), 0o777); err != nil { //nolint:gosec // The user's umask decides, as for any new directory.
+		return err
+	}
+	ignores, err := os.OpenFile(filepath.Join(folder.Path, ".stignore"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, err = ignores.WriteString(ignorePatterns)
+		err = errors.Join(err, ignores.Close())
+	}
+	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	// Cleanup tools remove empty files.

@@ -283,6 +283,24 @@ func TestOnlyTheDirectoryOfAFolderIsAccepted(t *testing.T) {
 
 // Opened under another name, the identity has to stay recognizable as someone else's.
 // A copy on another device, or another account on this one, must find the state unchanged when it goes back.
+func TestIgnorePatternsOfTheUserAreKept(t *testing.T) {
+	folder := t.TempDir()
+	path, own := filepath.Join(folder, ".stignore"), "drafts\n"
+	if err := os.WriteFile(path, []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := Open(t.TempDir(), oneFolder(folder), "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if patterns, err := os.ReadFile(path); err != nil || string(patterns) != own {
+		t.Errorf("got %q and %v, want %q", patterns, err, own)
+	}
+}
+
 func TestStateOfAnotherOwnerIsLeftAlone(t *testing.T) {
 	state, folders := t.TempDir(), oneFolder(filepath.Join(t.TempDir(), "folder"))
 	engine, err := Open(state, folders, "laptop")

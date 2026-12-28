@@ -14,6 +14,8 @@
   said to reset it, which kept the deletion or the bad version.
 - **A stopped folder continues within seconds after its disk is mounted.** Before, that could take more
   than an hour.
+- **Finder's `.DS_Store` files are no longer synced.** The new `.stignore` file in each folder lists what
+  stays on its device.
 
 ## v0.1.0
 
