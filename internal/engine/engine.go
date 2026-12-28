@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,7 +50,8 @@ const (
 
 	// Finder writes a `.DS_Store` with the window's layout into every directory that it shows.
 	// `(?d)` lets Syncthing delete a directory that still has one.
-	ignorePatterns = "(?d).DS_Store\n"
+	// That would include everything in a directory of that name, which the first pattern keeps.
+	ignorePatterns = ".DS_Store/**\n(?d).DS_Store\n"
 )
 
 // ErrOtherOwner reports a state directory whose identity was made out to someone else.
@@ -224,7 +226,7 @@ func create(folder Folder) error {
 		err = errors.Join(err, ignores.Close())
 	}
 	if err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
+		slog.Warn("Finder's .DS_Store files will be synced", "folder", folder.Name, "error", err)
 	}
 	// Cleanup tools remove empty files.
 	return os.WriteFile(marker, []byte("Do not delete this file. tailsync stops the folder without it.\n"), 0o600)
