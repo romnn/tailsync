@@ -214,7 +214,7 @@ func filesIn(folder string) map[string]string {
 		if entry.Name() == ".stfolder" {
 			return fs.SkipDir
 		}
-		if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".syncthing.") {
+		if !entry.IsDir() && entry.Name() != ".stignore" && !strings.HasPrefix(entry.Name(), ".syncthing.") {
 			content, _ := os.ReadFile(path)
 			files[entry.Name()] = string(content)
 		}
@@ -313,6 +313,44 @@ func TestDevicesSyncAndCatchUp(t *testing.T) {
 	if err := laptop.signal(syscall.SIGTERM); err != nil {
 		t.Errorf("the daemon failed on SIGTERM: %v", err)
 	}
+}
+
+func TestFinderFilesStayOnTheirDevice(t *testing.T) {
+	t.Parallel()
+	network := newFakeTailnet()
+	laptop, desktop := network.join(t, "127.0.0.19", "tailsync"), network.join(t, "127.0.0.20", "tailsync")
+	eventually(t, "the devices pair", inSync(laptop, desktop))
+
+	// Both devices open the same directory in Finder.
+	album := filepath.Join(laptop.options.Folders[0].Path, "album")
+	if err := os.Mkdir(album, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeIn(t, album, ".DS_Store", "laptop window")
+	writeIn(t, album, "shot.png", "pixels")
+	eventually(t, "the picture arrives", func() bool { return desktop.files()["shot.png"] == "pixels" })
+	copied := filepath.Join(desktop.options.Folders[0].Path, "album")
+	writeIn(t, copied, ".DS_Store", "desktop window")
+	writeIn(t, copied, "notes.txt", "done")
+	eventually(t, "the notes arrive", func() bool { return laptop.files()["notes.txt"] == "done" })
+	eventually(t, "both devices settle", inSync(laptop, desktop))
+
+	// Each device keeps its own file, without a conflict copy of the other one.
+	for d, window := range map[*device]string{laptop: "laptop window", desktop: "desktop window"} {
+		want := map[string]string{"shot.png": "pixels", "notes.txt": "done", ".DS_Store": window}
+		if files := d.files(); !maps.Equal(files, want) {
+			t.Errorf("got %v, want %v", files, want)
+		}
+	}
+
+	// The laptop's own file does not keep a directory alive that the desktop deleted.
+	if err := os.RemoveAll(copied); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the directory disappears", func() bool {
+		_, err := os.Stat(album)
+		return errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 func TestDeviceThatLeavesTheUserGetsNothingNew(t *testing.T) {

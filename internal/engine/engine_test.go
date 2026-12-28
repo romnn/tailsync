@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/syncthing/syncthing/lib/config"
+	"github.com/syncthing/syncthing/lib/ignore"
 	"github.com/syncthing/syncthing/lib/protocol"
 	"github.com/syncthing/syncthing/lib/syncthing"
 )
@@ -279,6 +281,45 @@ func TestOnlyTheDirectoryOfAFolderIsAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(v010, config.ErrMarkerMissing)
+}
+
+func TestOnlyFindersOwnFilesAreIgnoredAndDeletable(t *testing.T) {
+	matcher := ignore.New(nil)
+	if err := matcher.Parse(strings.NewReader(ignorePatterns), ".stignore"); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		path               string
+		ignored, deletable bool
+	}{
+		{".DS_Store", true, true},
+		{"album/.DS_Store", true, true},
+		{"album/.DS_Store/notes.txt", true, false},
+		{"album/shot.png", false, false},
+	} {
+		match := matcher.Match(filepath.FromSlash(test.path))
+		if match.IsIgnored() != test.ignored || match.IsDeletable() != test.deletable {
+			t.Errorf("%s: ignored %v, deletable %v", test.path, match.IsIgnored(), match.IsDeletable())
+		}
+	}
+}
+
+func TestIgnorePatternsOfTheUserAreKept(t *testing.T) {
+	folder := t.TempDir()
+	path, own := filepath.Join(folder, ".stignore"), "drafts\n"
+	if err := os.WriteFile(path, []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := Open(t.TempDir(), oneFolder(folder), "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if patterns, err := os.ReadFile(path); err != nil || string(patterns) != own {
+		t.Errorf("got %q and %v, want %q", patterns, err, own)
+	}
 }
 
 // Opened under another name, the identity has to stay recognizable as someone else's.
